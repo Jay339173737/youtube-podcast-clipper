@@ -134,6 +134,32 @@ def watermark_xy_expr(pos: str, wm_w: int, wm_h: int) -> tuple[str, str]:
     return f"{WIN_X + WIN_W - wm_w - 42}", f"{WIN_Y + 42}"
 
 
+def watermark_win_xy(pos: str, wm_w: int, wm_h: int) -> tuple[int, int]:
+    """Return (x, y) inside the 980x1000 window matching watermark_xy_expr."""
+    if pos == "top_center":
+        return (WIN_W - wm_w) // 2, 27
+    if pos == "upper_center":
+        return (WIN_W - wm_w) // 2, 95
+    if pos == "bottom_right":
+        return WIN_W - wm_w - 145, WIN_H - wm_h - 40
+    return WIN_W - wm_w - 42, 42
+
+
+def load_watermark_rgba(path: Path, target_w: int, opacity: float) -> Image.Image:
+    """Load watermark PNG as RGBA resized to target_w with scaled alpha."""
+    im = Image.open(path).convert("RGBA")
+    w_orig, h_orig = im.size
+    tw = max(80, min(600, int(target_w)))
+    th = max(1, int(round(h_orig * tw / max(1, w_orig))))
+    im = im.resize((tw, th), Image.Resampling.LANCZOS)
+    op = clamp(opacity, 0.05, 1.0)
+    if op < 0.999:
+        r, g, b, a = im.split()
+        a = a.point(lambda p, o=op: int(round(p * o)))
+        im = Image.merge("RGBA", (r, g, b, a))
+    return im
+
+
 # ---------------------------------------------------------------------------
 # Analog Texture Pool & Vectorized Compositors
 # ---------------------------------------------------------------------------
@@ -878,6 +904,11 @@ def main() -> None:
     parser.add_argument("--no-sub-breaths", action="store_true", help="Disable optional 52 Hz sub-breaths.")
     parser.add_argument("--watermark", default=None, help="Optional watermark PNG composited above paper plates.")
     parser.add_argument(
+        "--watermark-dark",
+        default=None,
+        help="Optional dark watermark PNG auto-swapped onto offwhite_paper plates so campaign logos stay visible.",
+    )
+    parser.add_argument(
         "--watermark-pos",
         choices=["top_right", "top_center", "upper_center", "bottom_right"],
         default="top_center",
@@ -933,6 +964,19 @@ def main() -> None:
     textures = TexturePool(TEX_DIR)
     compiled_lockups = compile_all_lockups(lockups_raw, fonts, accent_rgb, args.anchor_y)
 
+    wm_light: Image.Image | None = None
+    wm_dark: Image.Image | None = None
+    wm_win_x, wm_win_y = 0, 0
+    dual_watermark = False
+    if args.watermark and args.watermark_dark:
+        wm_l_path = Path(args.watermark).expanduser().resolve()
+        wm_d_path = Path(args.watermark_dark).expanduser().resolve()
+        if wm_l_path.exists() and wm_d_path.exists():
+            wm_light = load_watermark_rgba(wm_l_path, args.watermark_width, args.watermark_opacity)
+            wm_dark = load_watermark_rgba(wm_d_path, args.watermark_width, args.watermark_opacity)
+            wm_win_x, wm_win_y = watermark_win_xy(args.watermark_pos, wm_light.width, wm_light.height)
+            dual_watermark = True
+
     # Probe duration for 1-frame mask & shortest alignment
     dur_str = subprocess.check_output(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(base_mp4)],
@@ -956,7 +1000,7 @@ def main() -> None:
         ]
         wm_extra_in: list[str] = []
         v_out_label = "[v_main]"
-        if args.watermark:
+        if args.watermark and not dual_watermark:
             wm_path = Path(args.watermark).expanduser().resolve()
             if wm_path.exists():
                 wm_idx = 2 + len(audio_extra_in) // 2
@@ -1058,6 +1102,14 @@ def main() -> None:
                     if ov is not None:
                         ov_rgba, ox, oy = ov
                         win_out.paste(ov_rgba, (ox, oy), ov_rgba)
+
+                if dual_watermark and wm_light is not None and wm_dark is not None:
+                    wm_img = (
+                        wm_dark
+                        if (active_lk is not None and active_lk.plate == "offwhite_paper")
+                        else wm_light
+                    )
+                    win_out.paste(wm_img, (wm_win_x, wm_win_y), wm_img)
 
                 enc.stdin.write(win_out.tobytes())
                 frame_idx += 1

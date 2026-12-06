@@ -153,7 +153,7 @@ python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\rend
   --output "<work-dir>\clip_01_clean_base.mp4"
 ```
 
-Next generate a word-synced kinetic plan via [build_kinetic_stacks.py](./scripts/build_kinetic_stacks.py) (verifying `0 dropped words`) and composite the fast kinetic typography + `10–12 fps` analog paper/film textures via [render_text_stack.py](./scripts/render_text_stack.py) (pass `--watermark ...` here whenever paper plates are used on a watermarked campaign):
+Next generate a word-synced kinetic plan via [build_kinetic_stacks.py](./scripts/build_kinetic_stacks.py) (verifying `0 dropped words`) and composite the fast kinetic typography + `10–12 fps` analog paper/film textures via [render_text_stack.py](./scripts/render_text_stack.py) (pass `--watermark` + `--watermark-dark` here whenever light `offwhite_paper` plates are used on a watermarked campaign so the dark logo auto-swaps onto paper frames):
 
 ```powershell
 python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\build_kinetic_stacks.py `
