@@ -22,9 +22,9 @@ End-to-end workflow for turning a raw long-form podcast into high-retention YouT
 1. **Live Trend & Niche Audit** — Check current YouTube Shorts & creator packaging trends for the episode's topic.
 2. **Transcribe & Detect Silences** — Run [transcribe_podcast.py](./scripts/transcribe_podcast.py) to get word-timed Whisper transcripts and dead-air timestamps.
 3. **Score & Select Viral Clips** — Apply the 25-point rubric in [trends-and-creator-playbooks.md](./references/trends-and-creator-playbooks.md) and write 2-line editorial hooks.
-4. **Plan B-Roll, Engagement & Sound Design** — Design active, never-dead B-roll using the 7-field scene plan, Dark-Cinema Editorial typography, topic-matched visual assets, and layered scene sound design per [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md), honoring all campaign footage bans.
-5. **Render Clips (or Clone CapCut Drafts)** — Render `1080×1920` MP4s with [render_podcast_clip.py](./scripts/render_podcast_clip.py) (including full-duration non-corner campaign watermarks and word-synced captions), or clone into `E:\CAPCUT_DRAFTS\CapCut Drafts\` per [capcut-preset-1204.md](./references/capcut-preset-1204.md).
-6. **Visual, Engagement, Audio & Compliance QA Gate** — Inspect verification frames and thumbnail contact sheets via `read_file`, run the 6-point B-roll/engagement/sound check, and verify every campaign rule, A/V sync, and audio loudness before delivering.
+4. **Plan Clean Framing, `text_stack` Typography & Subtle Audio** — Design crisp mixed-font stacked phrases (`render_text_stack.py`, `broll=off` by default unless explicitly requested), rock-solid speaker framing, and clean `-14 LUFS` voice + `-24 LUFS` music per [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md), honoring all campaign rules.
+5. **Render Clips (or Clone CapCut Drafts)** — Render locked `1080×1920` base MP4s with [render_podcast_clip.py](./scripts/render_podcast_clip.py) then apply clean stacked typography via [render_text_stack.py](./scripts/render_text_stack.py) (or clone into `E:\CAPCUT_DRAFTS\CapCut Drafts\` per [capcut-preset-1204.md](./references/capcut-preset-1204.md)).
+6. **Visual, Framing, Audio & Compliance QA Gate** — Inspect contact sheets via `read_file` to verify clean speaker centering, sharp legible mixed-font text stacks, zero logo leaks, A/V sync, and audio loudness before delivering.
 7. **Generate Viral Portrait Thumbnails (`Topic + Face`, `1080×1920`)** — Generate a dark monochrome + emerald/red rim studio base via `image-generator` referencing [thumbnail_style_ref.jpg](./assets/thumbnail_style_ref.jpg) (zero text/logos) and composite inverted lowercase `Poppins ExtraBold` topic text per clip via [generate_thumbnail.py](./scripts/generate_thumbnail.py).
 8. **Deliver Campaign-Compliant Hook & Post Captions** — After all clips pass Stage 6 QA and Stage 7 thumbnail QA, save `<output-dir>\post_captions.txt` AND print copy-ready Title + Hook Caption + CTA + Required Hashtags + thumbnail link directly in the final chat response.
 
@@ -52,15 +52,15 @@ Specify any of these controls in `<inbox-folder>\settings.txt` or in chat to ste
 
 | Control | Options *(Default in Bold)* | CLI / Effect |
 | --- | --- | --- |
-| `style` | **`dark_cinema`**, `kinetic_editorial`, `concept_broll`, `campaign_strict` | Garamond minimalism vs. Premiere/AE dark grid + `#ECE7D5` parchment kinetic type (`kinetic_editorial`) vs. full concept cards vs. episode-only campaign |
-| `camera` | `locked`, **`slow_push`**, `punch_cuts`, `track_face` | `render_podcast_clip.py --camera-mode`. Keep **`slow_push`** or **`punch_cuts`** on locked tripod studio podcasts; use `track_face` *only* if the speaker walks or shifts seats |
-| `crop_x` / `crop_y` | **`auto`** (`0.50`..`0.65`) / **`0.48`** | `--crop-x` / `--crop-y` focal anchor after inspecting 1 raw source frame |
+| `style` | **`text_stack`**, `dark_cinema`, `kinetic_editorial`, `campaign_strict` | Speaker-first Pinterest mixed-font text stacking (`render_text_stack.py`) vs. opt-in Garamond wall overlays / Premiere dark-grid plates |
+| `camera` | `locked`, `slow_push`, **`punch_cuts`**, `track_face` | `render_podcast_clip.py --camera-mode`. Keep **`punch_cuts`** or **`slow_push`** on tripod studio podcasts; use `track_face` *only* if speaker walks |
+| `crop_x` / `crop_y` | **`auto`** (`0.50`..`0.65`) / **`0.48`** | `--crop-x` / `--crop-y` focal anchor measured from 1 raw source frame |
 | `safe_left` / `safe_right` | **`0.0`** / **`1.0`** | `--safe-left` / `--safe-right` margin clamp (e.g., `safe_left=0.22` trims out corner studio logos) |
-| `broll` | **`auto`**, `minimal`, `balanced`, `fast`, `off` | Pattern-interrupt frequency & stock/kinetic cutaway density (`off` disables cutaways) |
-| `transitions` | `hard_cut`, `whip_blur`, `push_wipe`, **`mixed`** | Reserve `whip_blur`/`push_wipe` for max `2–3` major reveals; use clean `hard_cut` returning to speaker |
-| `sfx` | `subtle`, **`cinematic`**, `punchy`, `off` | Ambient layers, `52 Hz` sub-breaths, transition whooshes & action-synced foley |
+| `broll` | **`off`**, `minimal`, `auto` | Stay cleanly on speaker by default (`off`); add external/custom B-roll ONLY when explicitly requested |
+| `transitions` | **`hard_cut`**, `subtle`, `mixed` | Clean cuts & motivated lens punch-ins on speaker; zero repetitive elevator wipes |
+| `sfx` | **`subtle`**, `cinematic`, `off` | `subtle`: clean `-14 LUFS` voice + `-24 LUFS` ducked music + optional whisper `52 Hz` sub-breaths on hero words (`cinematic` = full opt-in B-roll SFX) |
 | `music_lufs` | `-20`..`-30` (**`-24`**) | Music bed target loudness (`--no-music` or `music=off` disables) |
-| `captions` | **`invert`**, `editorial_small`, `off` | RGB-difference lowercase `Poppins ExtraBold` captions or muted editorial captions |
+| `captions` | **`text_stack`**, `invert`, `off` | Mixed-font stacked lockups replace bottom captions (`invert` = standalone ASS captions) |
 | `profile` | **`on`**, `off` | Top avatar + local handle + verified badge (`off` adds `--no-profile`) |
 
 ---
@@ -114,58 +114,37 @@ From `transcript_segments.txt`, shortlist **5–10 candidate clips** (`22–58s`
 
 ---
 
-## Stage 4: Plan B-Roll, Dark-Cinema Editorial Motion & Audio
+## Stage 4: Plan Text Stacking, Clean Camera & Audio
 
-Read [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md) and apply the **Dark-Cinema Editorial + Poppins RGB-Invert** style by default while keeping the **brand header locked** (circular avatar, local channel handle from gitignored `local_brand.json` / `PODCAST_CLIPPER_HANDLE` / `--handle`, blue verified badge, `TikTok-Display-Medium.ttf` 2-line hook, pure black `#000000` canvas, and rounded video window):
-- **Design Restraint (No Boxy "AI Slop"):** Do **NOT** use boxy SaaS dashboard cards (`--graphics-json`), colored checkboxes, notification pills, progress bars, or app-click SFX unless the user explicitly asks for them. Keep 90% of the frame clean on the speaker's face, using restrained **Garamond Italic** (`GARAIT.TTF`) optical-defocus reveals, `1px` ivory hairlines, muted film grading, and soft edge vignettes via [render_cinematic_editorial.py](./scripts/render_cinematic_editorial.py).
-- **Campaign Footage Rule Check:** If the Campaign Compliance Checklist forbids AI-generated footage, **do NOT use `image-generator` B-roll**—use only real campaign footage (zoom cuts, reaction framing, verified non-AI assets) plus clean editorial typography.
-- **B-Roll Must Never Feel Dead (`--broll-json`, when allowed by the brief/organic post):**
-  - **Source & Assets:** Check the job's `Broll\` folder first, then `E:\Creatives\VIDEO - HUSTLE\WHOP CLIP\VIDEOS TO BE CLIPED\SOURCES\broll\`, or source/custom-generate copyright-safe topic assets (money/coins, smoke/particles, tech/digital interfaces, charts/stats/animated numbers, arrows/infographics, clean transparent PNG overlays) matching the narration and dark-cinema aesthetic—never random clutter. Visually inspect clips via a contact sheet before using (zero logos/watermarks when briefs ban logos).
-  - **Keep Every Scene Visually Active:** Never hold a motionless still or prolonged static shot; use crisp `1.8–3.5s` cutaways on stressed nouns/verbs, trigger visual changes on new narration points, highlight important words/numbers/names/statistics, and add subtle motion (zooms, pans, smooth transitions, animated elements, angle shifts) even during explanatory stretches without repetitive clutter. Keep opening hooks, editorial pillars, and climax payoffs on the speaker's face.
-- **7-Field B-Roll Scene Output Format (Required When Planning B-Roll):** For every planned B-roll scene, specify all 7 items: `(1)` Narration or script segment, `(2)` Recommended B-roll footage, `(3)` Suggested movement or animation, `(4)` Sound effects and ambient audio, `(5)` Additional graphics or assets needed, `(6)` Suggested duration, `(7)` Transition to next scene.
+Read [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md) and apply the clean **Speaker-First `text_stack` format** by default while keeping the **brand header locked** (circular avatar, local channel handle from gitignored `local_brand.json` / `PODCAST_CLIPPER_HANDLE` / `--handle`, blue verified badge, `TikTok-Display-Medium.ttf` 2-line hook, pure black `#000000` canvas, and rounded video window):
+- **Design Restraint (Zero "AI Slop" Overlays):** Stay **100% on the speaker** by default (`broll=off`). Do **NOT** add generated concept cards, spinning graphics, UI widgets, glowing charts, coins, boxes, or strokes/outlines unless the user explicitly asks for B-roll. Let authentic speaker emotion + crisp stacked typography carry the retention.
+- **Mixed-Font Text Stacking Plan (`clip_0X_stacks.json`):** The stacked lockups *are* the captions (render base clip without `--subtitles`):
+  - Pair crisp white tight-tracked `Poppins-SemiBold.ttf` (natural sentence case / lowercase, 100% opacity, subtle soft shadow only) with golden-amber **`#F5B82E`** brush-calligraphic script ([Yellowtail-Regular.ttf](./assets/fonts/Yellowtail-Regular.ttf)) strictly for `3–5` pivotal emphasis words per clip.
+  - Anchor lockups at speaker lower-chest / mic height (`--anchor-y 690` inside the `980×1000` window) so they never block the speaker's eyes, face, or mouth.
+  - Alternate 4 lockup layouts (`simple` 1–2 line white phrases, `tier3` 3-tier `white / gold script / white`, `bento_left` `big numeral + 2 right lines / gold script`, and `bento_script` `gold script + 2 right lines / gold script`) timed dynamically to spoken chunks.
 - **Camera & Framing Discipline (Never Erratic or "Confusing"):**
-  - **Inspect 1 raw `16:9` source frame first** to measure the speaker's horizontal center (`--crop-x`, e.g., `0.60` if seated right) and set `--safe-left` / `--safe-right` so any corner podcast watermark (e.g. `MODERN | WISDOM` at `x ≤ 0.20`) is excluded before rendering.
-  - **NEVER use `--camera-mode track_face` on locked-off tripod studio podcasts:** Haar cascade face-tracking swims sideways on subtle gesture shifts and pulls corner logos into frame. Default to `--camera-mode slow_push` (gentle 1-way creep `1.04 → 1.09`) or `--camera-mode punch_cuts` (1-way creeps + clean B-cam tight punch-in cuts via `ramps` in `--beats-json`). Avoid repetitive zoom-in/zoom-out yo-yo pulses on talking heads.
-  - **Transition Discipline:** Mix transitions purposefully — use snappy `0.18s` directional motion-blur whips or `0.22s` push-wipes ONLY for major plate/B-roll reveals (max `2–3` per Short), and return back to the speaker via **clean hard cuts** so viewers never feel dizzy.
-- **Editorial Typography Plan (`clip_0X_editorial.json`):** Author a restrained `--editorial-json` for [render_cinematic_editorial.py](./scripts/render_cinematic_editorial.py) containing:
-  - `credit` (`0.6–4.2s`, `y=1308`): `1px` ivory hairline + tracked `Poppins-Medium` speaker name + `Poppins-Light` show/role.
-  - `pillar` / `accent` (`2–4` moments max): tracked `Poppins-Light` eyebrow + `1px` hairline + `Garamond Italic` optical-defocus title placed in clean dark negative space away from faces, mic arms, B-roll cutaways, watermarks, and bottom captions.
-  - `closing` (`y=1615`, `line_w=460..540`): centered `1px` ivory hairline + tracked `Poppins-Light` summary in the pure-black lower OLED margin.
-  - `dims` & `sub_breaths`: optional `16%` edge dim on 1–2 dramatic beats + subtle `52 Hz` cinema sub-breaths (`-17 dB`).
-- **Required Sound Design & Music (`--sfx-json`):**
-  - Speech is normalized to `-14 LUFS`; background music is **ON by default** using [default_bed.mp3](./assets/music/default_bed.mp3) (or a matched track from the job's `music\` folder) normalized around `--music-lufs -24.0` (or `settings.txt` value) matching emotion/pacing with gentle sidechain ducking under dialogue. Use `--music <file>` to swap tracks or `--no-music` to disable.
-  - **Never leave B-roll silent or rely only on music:** Pair each scene with ambient/environmental audio, high-passed transition whooshes (`E:\Creatives\VIDEO - HUSTLE\Ai editor\Commentary_Shorts\sound effects\woosh_CgcHxGh.mp3`, `highpass: 140`, `-4.0 dB` on zoom-in / `-5.5 dB` on zoom-out), `bass_hit` / `52 Hz` sub-breaths, or subtle clicks/interface accents *when motivated by an on-screen digital UI element*, all timed cleanly to visual motion.
+  - **Inspect 1 raw `16:9` source frame first** to measure the speaker's horizontal center (`--crop-x`, e.g., `0.60` if seated right) and set `--safe-left` / `--safe-right` so any corner podcast watermark (`x ≤ 0.20`) is excluded before rendering.
+  - **NEVER use `--camera-mode track_face` on locked-off tripod studio podcasts:** Default to `--camera-mode punch_cuts` (slow 1-way creeps + motivated B-cam tight punch-in `1.15–1.18` on peak emotional beats via `ramps` in `--beats-json`) or `slow_push`. Avoid yo-yo zoom pulses.
+- **Clean Audio (`-14 LUFS` + Subtle `52 Hz` Sub-Breaths):**
+  - Speech normalized to `-14 LUFS`; background music **ON by default** using [default_bed.mp3](./assets/music/default_bed.mp3) (or job `music\`) around `--music-lufs -24.0` with gentle sidechain ducking under speech.
+  - Add only `2–4` whisper-subtle `52 Hz` sub-breaths (`-19 dB`, `"sub_breaths": [...]` in `clip_0X_stacks.json`) on peak gold-script moments—zero ticking/whoosh/arcade noise.
+- **Optional Opt-In B-Roll / Plates (`broll=minimal|auto` or `style=dark_cinema|kinetic_editorial`):** Only use [render_cinematic_editorial.py](./scripts/render_cinematic_editorial.py), visual B-roll assets, and the 7-field scene plan when the user explicitly asks for B-roll or editorial graphics (always honoring Stage 0 campaign bans on AI/external footage).
 
 ---
 
-## Stage 5: Render Clips (Dark-Cinema Editorial Format)
+## Stage 5: Render Clips (`text_stack` Default Format)
 
-First generate **Poppins ExtraBold 1-word lowercase captions** (`--style invert` for RGB difference blend) from the Whisper word-timestamp JSON (omit `--floating-json` when applying the default Dark-Cinema Editorial pass):
-
-```powershell
-python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\generate_ass_captions.py `
-  --whisper-json "<work-dir>\transcript\<stem>_16k.json" `
-  --slice-offset 0 `
-  --cuts-json "<work-dir>\clip_01_cuts.json" `
-  --style invert `
-  --output "<work-dir>\clip_01_invert.ass"
-```
-
-Then render the clean base MP4 via [render_podcast_clip.py](./scripts/render_podcast_clip.py) (keeping the **profile header by default**, reading your private handle automatically from gitignored `local_brand.json` or `--handle`; add `--no-profile` only when asked, and omit `--watermark` when a campaign brief bans logos; when using a top watermark, pass `--watermark-pos top_center` so it never collides with bottom invert captions):
+First render the clean captionless base MP4 via [render_podcast_clip.py](./scripts/render_podcast_clip.py) (auto-reading your private handle from gitignored `local_brand.json`; add `--no-profile` only when asked, and omit `--watermark` when a campaign brief bans logos; use `--watermark-pos top_center` when required):
 
 ```powershell
 python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\render_podcast_clip.py `
   --input "<path-to-podcast.mp4>" `
   --cuts-json "<work-dir>\clip_01_cuts.json" `
   --hook "line one hook here\nline two hook here" `
-  --broll-json "<work-dir>\clip_01_broll.json" `
   --beats-json "<work-dir>\clip_01_beats.json" `
-  --camera-mode slow_push `
+  --camera-mode punch_cuts `
   --crop-x 0.50 `
   --safe-left 0.0 `
-  --sfx-json "<work-dir>\clip_01_sfx.json" `
-  --subtitles "<work-dir>\clip_01_invert.ass" `
-  --caption-blend invert `
   --music "<selected-music-track>" `
   --music-lufs -24.0 `
   --watermark "<path-to-platform-watermark.png>" `
@@ -175,14 +154,16 @@ python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\rend
   --output "<work-dir>\clip_01_clean_base.mp4"
 ```
 
-Next apply the **Dark-Cinema Editorial pass** via [render_cinematic_editorial.py](./scripts/render_cinematic_editorial.py) to produce the final `1080×1920` MP4:
+Next apply the **Pinterest-style Mixed-Font Text Stacking pass** via [render_text_stack.py](./scripts/render_text_stack.py) to produce the final `1080×1920` MP4:
 
 ```powershell
-python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\render_cinematic_editorial.py `
+python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\render_text_stack.py `
   --input "<work-dir>\clip_01_clean_base.mp4" `
-  --editorial-json "<work-dir>\clip_01_editorial.json" `
+  --stacks-json "<work-dir>\clip_01_stacks.json" `
   --output "<output-dir>\clip_01.mp4"
 ```
+
+*(Opt-in fallback: if the user explicitly requests standalone ASS invert captions or Garamond wall overlays instead of `text_stack`, run `generate_ass_captions.py --style invert` + `--subtitles` on `render_podcast_clip.py`, then optionally pass through `render_cinematic_editorial.py`.)*
 
 - Always write a matching `<work-dir>\post_captions.txt` containing ready-to-paste captions per clip/platform with all **required hashtags, channel credits, and episode watch-full CTAs** from Stage 0.
 - If the user wants **editable CapCut drafts** instead of (or alongside) rendered MP4s, follow [capcut-preset-1204.md](./references/capcut-preset-1204.md). Never overwrite `1204` or `1202`.
@@ -192,14 +173,14 @@ python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\rend
 ## Stage 6: Verification Gate (Required)
 
 Before presenting finished clips to the user:
-1. Extract 6 key moments per rendered clip (start, zoom-in peak, zoom-out, B-roll cutaway, floating emphasis word, climax) and stitch them into **1 tiled contact-sheet PNG per clip** (e.g., `scale=540:960,tile=3x2` via FFmpeg) instead of reading many separate PNGs (saves vision tokens).
+1. Extract 6–8 key moments per rendered clip (start, B-cam punch-in, hero script lockups, end) and stitch them into **1 tiled contact-sheet PNG per clip** (e.g., `scale=540:960,tile=3x2` or `4x2` via FFmpeg) instead of reading many separate PNGs (saves vision tokens).
 2. Inspect each clip's **contact sheet** via `read_file` to confirm:
    - Circular avatar, channel handle, and blue verified badge align cleanly with zero white-square artifacts (unless `--no-profile` was explicitly requested).
    - 2-line hook text fits comfortably inside margins with `TikTok-Display-Medium.ttf`.
-   - Video and B-roll stay cleanly masked inside the `roundCorner: 0.18` window, and zoom pulses keep the speaker's full face inside the frame without clipping.
-   - **Poppins ExtraBold** lowercase invert captions exhibit true RGB color inversion (no green tint, no box/outline), and floating kinetic emphasis words sit cleanly in dark negative space without overlapping the speaker's face or bottom captions.
+   - Video stays cleanly masked inside `roundCorner: 0.18`, speaker remains rock-solid centered, and zero corner source logos leak in.
+   - Mixed-font text stacks sit cleanly at speaker chest/mic height (clear of face/mouth/eyes), white tight-tracked sans + golden `#F5B82E` brush script render sharply with soft shadows and zero letter clipping, and zero AI-slop clutter was added.
    - **Campaign Compliance Audit:** If a brief applies, verify watermark/no-logo rules on every frame, zero banned AI footage was included, and `post_captions.txt` contains every required hashtag, credit, and CTA.
-   - **Engagement, B-Roll & Sound Design Quality Check (6 Points):** Confirm no B-roll holds static/too long without movement, no B-roll scene lacks motivated SFX/ambient audio, zero awkward visual dead air remains, SFX match visual action, added graphics/assets support the story cleanly, and every scene keeps viewer interest.
+   - **Opt-In B-Roll Check (only if `broll` was enabled):** Confirm no B-roll feels static/dead and every B-roll scene has motivated audio.
    - **Thumbnails Check:** Inspect a contact sheet of `<output-dir>\thumbnails\clip_0X_thumb.png` via `read_file` to verify `1080×1920`, sharp monochrome + emerald/red rim aesthetic, clean `#000000` top fade, and crisp lowercase `Poppins ExtraBold` topic text sitting cleanly above the speaker's face.
 3. Verify output duration, `1080×1920`, `48000 Hz` stereo audio, and A/V sync (`diff < 0.05s`) with `ffprobe`.
 

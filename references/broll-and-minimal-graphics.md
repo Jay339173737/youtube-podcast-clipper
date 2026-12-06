@@ -34,37 +34,42 @@ Keep all headers, graphics, and captions inside the safe envelope:
 
 ---
 
-## 2. Dark-Cinema Editorial Typography (Default)
+## 2. Simple Stacked Editorial Typography (`text_stack` — Default)
 
-Use [render_cinematic_editorial.py](../scripts/render_cinematic_editorial.py) (`--editorial-json`) instead of boxy SaaS UI cards (`--graphics-json`), colored checkboxes, or app badges:
-- **Typography Pairing:** Classical **Garamond Italic** (`GARAIT.TTF`, `58–68px`, warm ivory `#F7F4EE`) for key pillars/accents paired with wide-tracked **Poppins Light/Medium** (`13–15px`) eyebrows/credits and delicate `1px` ivory hairlines (`width: 52–72px`).
-- **Optical Defocus Reveals:** Animate titles via camera-focus blur (`GaussianBlur 10px → 0px` over `0.45s` `ease_out_expo`, subtle `10px` vertical settle)—zero bouncy cartoon overshoots or rectangular borders.
-- **Film Grade & Vignette:** Apply muted saturation (`0.74`), cinema contrast (`1.08`), subtle 35mm grain (`noise=3`), and soft perimeter vignette inside the `980×1000` rounded window, plus `52 Hz` warm sub-breaths (`-17 dB`) instead of UI click SFX.
-- **Placement Discipline:** Keep 90% of the frame clean on the speaker's face; place `pillar` titles in open upper-left/right wall shadows (`y=800`, clear of mic boom arms), `credit` in the lower-left shadow (`y=1308`), and `closing` summaries in the pure-black lower OLED margin (`y=1615`).
+Default look: **100% speaker-first A-roll** with clean, expressive mixed-font stacked typography via [render_text_stack.py](../scripts/render_text_stack.py) (`--stacks-json`). Zero generated AI B-roll cards, zero boxy UI widgets, zero arcade SFX, zero visual clutter:
 
-*(Legacy UI cards via `render_podcast_clip.py --graphics-json` — `stat_card`, `callout`, `lower_third` — remain available only when the user explicitly requests dashboard/UI graphics.)*
-
----
-
-## 2B. `kinetic_editorial` Style Preset (High-Contrast Tactile Typography)
-
-When `style=kinetic_editorial` is selected (for modern Premiere/After Effects editorial pacing across business, psychology, or philosophy podcasts):
-
-- **Rock-Solid Camera Framing:** Lock the speaker dead-center (`--camera-mode punch_cuts` or `slow_push` + `--crop-x`), using 1-way slow creeps (`1.04 → 1.09`) or motivated B-cam tight punch-ins (`1.16`). Never run erratic face-tracking or yo-yo zoom pulses on locked-off studio cameras.
-- **Stark Black `1px` Architectural Grid Plate:** Pure black `#050507` canvas with delicate `1px` charcoal grid lines (`#1B1E26`), stacked crisp white sans text, and **one pivotal keyword** framed inside a sharp crimson (`#D9382E`) or amber (`#E5A93C`) highlight box.
-- **Warm Editorial Parchment Plate (`#ECE7D5`):** Stark charcoal ink (`#111111`) building word-by-word on cadence and landing on a classical **Garamond Italic** hero word + `1px` rule — creating an unmistakable high-craft brightness reset between dark speaker shots.
-- **Motivated Mixed Transitions:** Enter major kinetic plates with a snappy `0.18s` horizontal directional motion-blur whip (`whip_blur`) or clean dissolve; return back to the speaker via a **clean hard cut** so authority resets instantly without "elevator wipe" fatigue.
+- **Typography Pairing:**
+  - **Primary Sans:** Crisp `#FFFFFF` tight-tracked `Poppins-SemiBold.ttf` (tracking `-1.2` to `-1.5px`, tight leading `~0.95`, natural sentence case / lowercase — never ALL-CAPS).
+  - **Accent Script:** Bold flowing brush-calligraphic script ([Yellowtail-Regular.ttf](../assets/fonts/Yellowtail-Regular.ttf) or [GreatVibes-Regular.ttf](../assets/fonts/GreatVibes-Regular.ttf)) at `~2.0×–2.5×` height in warm golden-amber **`#F5B82E`** reserved strictly for pivotal emphasis words.
+- **Flat, Clean Craft:** Render all visible lines at **100% full opacity** (no karaoke dimming) with only a subtle soft dark drop shadow (`GaussianBlur(radius=7)`, `alpha ~ 135`) — **zero strokes/outlines, zero background boxes/pills, zero neon glow**.
+- **Placement:** Centered cleanly in the lower-chest / broadcast-mic anchor (`--anchor-y 690` inside the `980×1000` rounded window) so every stack stays clear of the speaker's face, eyes, and beard.
+- **4 Lockup Templates:**
+  1. `simple`: 1–2 centered white sans lines (`"to where" / "I am"`).
+  2. `tier3`: white sans above/below an oversized gold script word whose ascenders/descenders subtly kiss the adjacent lines (`"all their" / "content" / "and even"`).
+  3. `bento_left`: large white sans numeral/keyword on left + 2 tightly stacked white sans lines right + sweeping gold script underneath (`"0" + "and I had / to get back" + "followers"`).
+  4. `bento_script`: oversized gold script top-left + 2 tightly stacked white sans lines right + wide gold script underneath (`"Grow" + "your account / and get as" + "many views"`).
+- **Audio Restraint:** `-14 LUFS` voice + subtle ducked music bed (`-24 LUFS`) + optional whisper-subtle `52 Hz` warm sub-breaths (`-19 dB`) on `3–4` hero gold-script lockups only.
 
 ---
 
-## 3. Strategic B-Roll Integration
+## 2B. Optional / Opt-In Presets (Only When Explicitly Requested)
+
+### Dark-Cinema Garamond Overlays (`render_cinematic_editorial.py`)
+Used only when the user asks for subtle Garamond Italic wall-shadow callouts (`GARAIT.TTF`, `1px` ivory hairlines) alongside separate invert subtitles.
+
+### `kinetic_editorial` Typography Plates (`style=kinetic_editorial`)
+Used only when the user explicitly requests heavy Premiere/After Effects plates: stark black `1px` grid (`#050507`) + crimson keyword box (`#D9382E`) and warm `#ECE7D5` editorial parchment cards with `0.18s` directional blur whips and hard cuts back to the speaker.
+
+---
+
+## 3. Optional / Opt-In B-Roll Integration (`broll` Mode Only)
+
+> **Default Is `broll=off`:** Stay cleanly on the speaker unless the user explicitly asks for B-roll cutaways (`broll=minimal` or `broll=auto`).
 
 > [!CAUTION]
-> **Campaign Compliance Override:** Always check the Stage 0 Campaign Compliance Checklist first. If the campaign brief says **"Use real campaign footage"** or rejects **"AI-generated footage"** (common on ClipUp / Whop / Content Rewards briefs), **NEVER** use `image-generator` B-roll or AI video clips. Rely strictly on real podcast footage (dynamic framing, subtle push-ins, reaction cuts) plus clean non-AI minimal typographic `stat_card` / `callout` / `lower_third` overlays.
+> **Campaign Compliance Override:** Always check the Stage 0 Campaign Compliance Checklist first. If the campaign brief says **"Use real campaign footage"** or rejects **"AI-generated footage"** (common on ClipUp / Whop / Content Rewards briefs), **NEVER** use `image-generator` B-roll or AI video clips.
 
-B-roll is **narrative reinforcement**, not wallpaper.
-
-### When to Cut to B-Roll
+When B-roll IS explicitly requested (never on speaker-first `text_stack` clips unless opted in):
 - **Never-Dead B-Roll:** Never hold a motionless still image or a long static B-roll shot on screen without movement or visual purpose.
 - Cut **on stressed nouns or visual verbs** (e.g., *"scrolling at 2 AM"*, *"empty notebook"*, *"city skyline at dusk"*) using short, well-timed clips that match the narration.
 - Duration: **1.8 to 3.5 seconds** per cutaway. Aim for a meaningful visual transition whenever narration shifts to a new point (every **8–14 seconds** max via B-roll, motion, graphics, text overlays, or camera changes).
@@ -85,21 +90,18 @@ B-roll is **narrative reinforcement**, not wallpaper.
 
 ---
 
-## 4. Sound Design & Audio Polish (Required)
+## 4. Sound Design & Audio Polish
 
 1. **Dialogue Loudness:** Normalize speech to **`-14 LUFS` / `-1 dBTP`** (`loudnorm`) so mobile viewers never strain or get blasted.
 2. **Jump-Cut Smoothing:** Trim pauses longer than `0.45s` (`--cuts-json`) while keeping `0.08–0.15s` natural micro-breaths and full genuine laughs so speech never sounds robotic.
-3. **Subtle Music Bed:** Music is ON by default (`assets/music/default_bed.mp3`). Normalize the music bed to **`-24 LUFS`** (range `-20 LUFS` louder to `-28 LUFS` quieter) with gentle 3–5 dB `sidechaincompress` ducking (`threshold=0.06:ratio=2.5`) matched to emotion and pacing. **Do NOT rely solely on background music.**
-4. **Required Scene Sound Effects (`--sfx-json`):** Newly generated or cutaway B-roll must **never be silent**. Layer scene-appropriate audio synchronized directly with visual movements:
-   - **Ambient & Environmental SFX:** Subtle room tone, crowd murmur, rain, wind, city hum, or studio texture under real-world B-roll scenes.
-   - **Transitions & Fast Motion:** Clean high-passed whooshes timed to push-wipes, zooms, and scene cuts (`-4.0` to `-10 dB`).
-   - **Impacts & UI Accents:** `52 Hz` warm sub-breaths (`-17 dB`) / soft bass impacts on dark-cinema peaks, plus subtle clicks, chimes, or interface sounds *only* when an on-screen digital UI, chart, or notification element motivates them.
+3. **Subtle Music Bed:** Music is ON by default (`assets/music/default_bed.mp3`). Normalize the music bed to **`-24 LUFS`** (range `-20 LUFS` louder to `-28 LUFS` quieter) with gentle 3–5 dB `sidechaincompress` ducking (`threshold=0.06:ratio=2.5`) triggered by voice.
+4. **Subtle `52 Hz` Sub-Breaths (`sfx=subtle`, Default):** Layer only 2–4 clean `52 Hz` warm sub-breaths (`-19 dB`) on hero gold-script lockups. Do **NOT** layer constant ticking, arcade, mechanical ratchet, or whoosh SFX on speaker-first edits.
 
 ---
 
-## 5. Engagement, B-Roll, Visual Assets & Sound Design Rules (Mandatory)
+## 5. Opt-In B-Roll Rules (When `broll=minimal|auto` Is Explicitly Requested)
 
-Follow these 6 production rules on every podcast clip and B-roll edit:
+Only apply these extra rules when the user specifically asks for B-roll scenes rather than clean speaker-first `text_stack`:
 
 1. **B-Roll Must Never Feel Dead:** Avoid holding one static shot too long; keep clips short and timed to narration; add zooms, pans, transitions, animated elements, or angle changes whenever a scene needs extra time; use cutaways, overlays, and motion graphics to kill visual dead air.
 2. **Sound Design Is Required:** Every B-roll scene must pair ambient/environmental SFX, synchronized transition whooshes, and subtle impacts/UI sounds (where motivated) alongside emotion-matched music—never music alone and never silent B-roll.

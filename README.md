@@ -7,9 +7,9 @@ Antigravity skill for turning raw long-form podcasts into high-retention `1080×
 - **Stage 0 — Campaign Compliance Gate:** Locks platform watermarks, logo/AI-footage bans, required hashtags, credits, and CTAs before rendering.
 - **Auto-Inbox (`clip inbox`):** Scans `E:\Creatives\VIDEO - HUSTLE\Ai editor\podcast_Shorts\Inbox - Copy\`, detects briefs/watermarks/settings, outputs ready Shorts to `Ready_to_Post\`, and logs timestamps in `.done.json`.
 - **Transcription & Captioning:** Whisper word-level timing (`transcribe_podcast.py`) + lowercase `Poppins ExtraBold` RGB-invert captions (`generate_ass_captions.py`).
-- **Dark-Cinema Editorial Render:** Profile header + rounded frame + smooth cosine zoom pulses + head tracking (`render_podcast_clip.py`) layered with `Garamond Italic` optical-defocus reveals, `1px` ivory hairlines, film grain, and `52 Hz` sub-breaths (`render_cinematic_editorial.py`). Private handle/avatar defaults can be stored locally in gitignored `local_brand.json`.
-- **Creative & Camera Controls:** Configurable via CLI (`--camera-mode locked|slow_push|punch_cuts|track_face`, `--crop-x`, `--crop-y`, `--safe-left`, `--safe-right`) and `settings.txt` (`style=dark_cinema|kinetic_editorial`, `broll`, `transitions`, `sfx`, `captions`, `profile`) so tripod studio podcasts stay rock-solid and logo-free.
-- **Engagement, B-Roll & Sound Design Gate:** Enforces never-dead B-roll movement, topic-matched visual assets, mandatory per-scene SFX & ambient audio (never music alone), a 7-field B-roll scene plan format, and a 6-point final quality check.
+- **Speaker-First Text Stacking (`style=text_stack`, Default):** Pure A-roll with locked/punch-cut speaker framing and Pinterest-style mixed-font text lockups (`Poppins-SemiBold` white sans + `#F5B82E` `Yellowtail` brush script via `render_text_stack.py`) — zero generated AI B-roll or boxy HUD clutter.
+- **Creative & Camera Controls:** Configurable via CLI (`--camera-mode locked|slow_push|punch_cuts|track_face`, `--crop-x`, `--crop-y`, `--safe-left`, `--safe-right`) and `settings.txt` (`style`, `broll=off`, `transitions=hard_cut`, `sfx=subtle`, `captions=text_stack`, `profile`).
+- **Opt-In Editorial & B-Roll Modes:** Dark-cinema Garamond overlays (`render_cinematic_editorial.py`), `kinetic_editorial` plates, and B-roll + sound design remain available whenever explicitly requested.
 - **Portrait Thumbnails:** Dark monochrome + emerald/red rim aesthetic with RGB-inverted lowercase `Poppins ExtraBold` topic text (`generate_thumbnail.py`).
 
 ## Repository Layout
@@ -20,18 +20,22 @@ youtube-podcast-clipper/
 ├── README.md                            # Repository overview & Conventional Commits guide
 ├── .gitignore                           # Excludes __pycache__, local_brand.json, logs & media
 ├── assets/
+│   ├── fonts/
+│   │   ├── Yellowtail-Regular.ttf       # Primary brush-script accent font (OFL/Apache)
+│   │   └── GreatVibes-Regular.ttf       # Secondary calligraphic script font (OFL)
 │   ├── music/default_bed.mp3            # Default ducked ambient music bed
 │   └── thumbnail_style_ref.jpg          # Dark monochrome + emerald/red rim style reference
 ├── references/
-│   ├── broll-and-minimal-graphics.md    # Dark-cinema editorial rules & B-roll choreography
+│   ├── broll-and-minimal-graphics.md    # Stacked typography guide & opt-in B-roll rules
 │   ├── capcut-preset-1204.md            # Editable CapCut draft cloning guide
 │   └── trends-and-creator-playbooks.md  # 25-point viral clip scoring rubric & archetypes
 └── scripts/
     ├── scan_inbox.py                    # Auto-Inbox job scanner
     ├── transcribe_podcast.py            # Whisper transcription & silence detector
-    ├── generate_ass_captions.py         # Word-synced invert ASS subtitle builder
-    ├── render_podcast_clip.py           # Core dark-cinema 1080x1920 FFmpeg renderer
-    ├── render_cinematic_editorial.py    # Dark-cinema editorial typography & film pass
+    ├── generate_ass_captions.py         # Optional standalone ASS invert subtitle builder
+    ├── render_podcast_clip.py           # Core 1080x1920 locked/punch-cut FFmpeg renderer
+    ├── render_text_stack.py             # Default mixed-font text-stacking compositor
+    ├── render_cinematic_editorial.py    # Opt-in Garamond dark-cinema editorial pass
     ├── generate_thumbnail.py            # Topic + Speaker Face thumbnail compositor
     ├── render_inverted_thumbnail.py     # Legacy inverted thumbnail helper
     └── sync_github.ps1                  # Conventional Commit validator & GitHub sync script
