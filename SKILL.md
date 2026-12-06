@@ -190,22 +190,22 @@ Before presenting finished clips to the user:
 
 ---
 
-## Stage 7: Viral Portrait Thumbnails (`Topic + Speaker Face`, Automatic)
+## Stage 7: Viral Portrait Thumbnails (`Topic + Real Clip Frame`, Automatic)
 
 Run this stage alongside/after Stage 6 QA unless the user explicitly asks to skip thumbnails:
 
-1. **Extract Speaker Reference Frame:** Save a crisp close-up talking frame of the guest (`speaker_ref.png`) from the episode.
-2. **Generate Textless `9:16` Studio Base (`image-generator`):** Invoke `image-generator` referencing **both** `speaker_ref.png` and [thumbnail_style_ref.jpg](./assets/thumbnail_style_ref.jpg):
-   - Lower ~58% shows the speaker in high-contrast monochrome B&W speaking passionately at a wooden podcast table with a Shure SM7B boom mic; blurred cinema camera in a deep **emerald-teal glow** (`#064E3B`); vertical **neon red rim light** along the far right edge; upper ~42% fading smoothly to pure `#000000`. **Zero baked-in text or logos.** *(If a campaign strictly bans AI cover thumbnails, pass `speaker_ref.png` directly to `generate_thumbnail.py --grade-bw`.)*
-3. **Render Per-Clip Inverted Topic Thumbnails:** Run [generate_thumbnail.py](./scripts/generate_thumbnail.py) once per clip with a crisp 2-line all-lowercase topic headline (`2–4 words` total, left-aligned in `Poppins ExtraBold` with `--blend invert`, kissing the top of the speaker's head):
+1. **Extract One Distinct Real Frame Per Clip:** From each rendered clip's actual `cuts.json` source footage, extract an expressive `16:9` close-up/medium frame of the speaker (`thumb_raw_clip_01.png`, `thumb_raw_clip_02.png`, ...) with a **different pose, expression, or hand gesture per clip**—preserving **the video's real studio setting** (real chair, backdrop, mic). **NEVER** reuse one identical picture across all clips and **never** replace the real studio room with an AI-invented background unless explicitly requested.
+2. **Apply Signature Colors & Topic Headline Per Clip:** Pass each clip's unique raw frame directly into [generate_thumbnail.py](./scripts/generate_thumbnail.py) with `--grade-bw` (high-contrast Leica monochrome + deep `#064E3B` emerald-teal atmospheric glow + vertical neon red right rim light + smooth pure-`#000000` top fade + inverted `Poppins ExtraBold` 2-line lowercase topic headline, styled after [thumbnail_style_ref.jpg](./assets/thumbnail_style_ref.jpg)):
    ```powershell
    python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\generate_thumbnail.py `
-     --portrait "<work-dir>\speaker_thumb_base.jpg" `
+     --portrait "<work-dir>\thumb_raw_clip_03.png" `
      --topic "the cost\nof fame" `
+     --grade-bw `
+     --crop-x 0.50 `
      --output "<output-dir>\thumbnails\clip_03_thumb.png"
    ```
-4. **Visual Thumbnail Check:** Inspect a contact sheet of `<output-dir>\thumbnails\clip_0X_thumb.png` via `read_file` to verify `1080×1920`, monochrome + emerald/red rim aesthetic, likeness, and crisp `Poppins ExtraBold` topic text sitting cleanly above the speaker's face (adjust `--text-y` if needed).
-   - *Campaign Brief Heads-Up:* If Stage 0 locked a strict no-AI-content campaign brief, keep the MP4 clips 100% real footage and add a 1-line note so the user can decide whether to use AI-stylized covers on organic vs. campaign uploads.
+   *(Landscape `16:9` frames automatically scale into the lower `1080×1340` area with seamless black top fade so the 2-line topic sits cleanly above the speaker's face; adjust `--frame-height` or `--text-y` if a head sits too high/low.)*
+3. **Visual Thumbnail Check:** Inspect a single tiled contact sheet of `<output-dir>\thumbnails\clip_0X_thumb.png` via `read_file` to verify `1080×1920`, **every clip shows a unique frame in its real studio setting**, signature emerald/red monochrome aesthetic, zero forehead blackout, and crisp `Poppins ExtraBold` topic text kissing the top of the speaker's hair.
 
 ---
 

@@ -1,19 +1,35 @@
 #!/usr/bin/env python3
-"""Generate 1080x1920 vertical 'Topic + Face' podcast thumbnails via FFmpeg."""
+"""Generate 1080x1920 vertical 'Topic + Face' podcast thumbnails from real or portrait frames."""
 
 from __future__ import annotations
 
 import argparse
-import shutil
+import os
 import subprocess
 import sys
-import tempfile
 import textwrap
 from pathlib import Path
 
+
+def _find_py314() -> str | None:
+    local = os.environ.get("LOCALAPPDATA", "")
+    cand = Path(local) / "Programs" / "Python" / "Python314" / "python.exe"
+    return str(cand) if cand.exists() else None
+
+
+try:
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+except ImportError:
+    py314 = _find_py314()
+    if py314 and Path(sys.executable).resolve() != Path(py314).resolve():
+        sys.exit(subprocess.call([py314, *sys.argv]))
+    sys.exit("Error: Pillow (PIL) and NumPy are required (run via Python 3.14).")
+
 CANVAS_W = 1080
 CANVAS_H = 1920
-DEFAULT_FONT = r"C:\Users\jayro\AppData\Local\Microsoft\Windows\Fonts\Poppins-ExtraBold.ttf"
+_LOCAL_APPDATA = Path(os.environ.get("LOCALAPPDATA", r"C:\Users\jayro\AppData\Local"))
+DEFAULT_FONT = str(_LOCAL_APPDATA / "Microsoft" / "Windows" / "Fonts" / "Poppins-ExtraBold.ttf")
 FALLBACK_FONTS = [
     str(Path(__file__).resolve().parent.parent / "assets" / "fonts" / "TikTokSans-SemiBold.ttf"),
     r"C:\Windows\Fonts\segoeuib.ttf",
@@ -21,29 +37,17 @@ FALLBACK_FONTS = [
 ]
 
 
-def require_bin(name: str) -> str:
-    """Return full binary path or exit."""
-    path = shutil.which(name)
-    if not path:
-        sys.exit(f"Error: required tool '{name}' was not found on PATH.")
-    return path
+def clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
+    return lo if v < lo else (hi if v > hi else v)
 
 
 def resolve_font(font_arg: str) -> Path:
-    """Return requested font or a verified Windows fallback."""
+    """Return requested font or a verified bold fallback."""
     candidates = [Path(font_arg)] + [Path(f) for f in FALLBACK_FONTS]
     for cand in candidates:
         if cand.exists():
             return cand
     sys.exit("Error: no usable TTF font found.")
-
-
-def escape_ff_path(path: Path) -> str:
-    """Escape a path for FFmpeg filter options on Windows."""
-    s = str(path.resolve()).replace("\\", "/")
-    s = s.replace(":", r"\:")
-    s = s.replace("'", r"\'")
-    return s
 
 
 def format_topic(raw_topic: str, keep_case: bool) -> list[str]:
@@ -73,11 +77,144 @@ def pick_fontsize(lines: list[str]) -> int:
     return 96
 
 
+def compose_base_canvas(
+    img: Image.Image, crop_x: float, frame_height: int
+) -> tuple[Image.Image, int]:
+    """Place landscape 16:9 frame into lower portrait canvas or cover-crop portrait input.
+
+    Returns (RGB 1080x1920 image, top_y_of_frame).
+    """
+    iw, ih = img.size
+    if iw > ih:
+        fh = max(900, min(CANVAS_H, int(frame_height)))
+        scaled_w = max(CANVAS_W, int(round(iw * (fh / ih))))
+        resized = img.resize((scaled_w, fh), Image.Resampling.LANCZOS)
+        cx = clamp(crop_x, 0.0, 1.0) * scaled_w
+        x0 = int(round(max(0.0, min(float(scaled_w - CANVAS_W), cx - CANVAS_W / 2.0))))
+        cropped = resized.crop((x0, 0, x0 + CANVAS_W, fh))
+        canvas = Image.new("RGB", (CANVAS_W, CANVAS_H), (0, 0, 0))
+        top_y = CANVAS_H - fh
+        canvas.paste(cropped, (0, top_y))
+        return canvas, top_y
+
+    scale = max(CANVAS_W / iw, CANVAS_H / ih)
+    sw = max(CANVAS_W, int(round(iw * scale)))
+    sh = max(CANVAS_H, int(round(ih * scale)))
+    resized = img.resize((sw, sh), Image.Resampling.LANCZOS)
+    cx = clamp(crop_x, 0.0, 1.0) * sw
+    x0 = int(round(max(0.0, min(float(sw - CANVAS_W), cx - CANVAS_W / 2.0))))
+    y0 = max(0, (sh - CANVAS_H) // 2)
+    return resized.crop((x0, y0, x0 + CANVAS_W, y0 + CANVAS_H)), 0
+
+
+def apply_bw_emerald_red_grade(canvas: Image.Image, frame_top_y: int) -> Image.Image:
+    """Apply crisp Leica monochrome + deep emerald glow + vertical neon red right rim light."""
+    gray = canvas.convert("L").filter(ImageFilter.UnsharpMask(radius=1.6, percent=55, threshold=3))
+    luma = np.asarray(gray, dtype=np.float32) / 255.0
+
+    # Smooth editorial S-curve keeping facial midtones and catchlights crisp
+    xp = np.array([0.0, 0.16, 0.48, 0.80, 1.0], dtype=np.float32)
+    fp = np.array([0.0, 0.06, 0.46, 0.90, 1.0], dtype=np.float32)
+    toned = np.interp(luma, xp, fp)
+    rgb = np.repeat(toned[:, :, None], 3, axis=2)
+
+    yy, xx = np.mgrid[0:CANVAS_H, 0:CANVAS_W].astype(np.float32)
+    glow_top = max(float(frame_top_y) + 40.0, 620.0)
+    y_gate = np.clip((yy - glow_top) / 220.0, 0.0, 1.0)
+
+    # 1. Deep emerald-teal atmospheric glow left-of-center behind speaker
+    d_em = np.sqrt(((xx - 260.0) / 620.0) ** 2 + ((yy - 1220.0) / 560.0) ** 2)
+    em_radial = np.clip(1.0 - d_em, 0.0, 1.0) ** 1.65
+    em_mask = em_radial * y_gate * (1.0 - 0.55 * toned) * 0.72
+    em_col = np.array([6.0 / 255.0, 118.0 / 255.0, 88.0 / 255.0], dtype=np.float32)
+    rgb = 1.0 - (1.0 - rgb) * (1.0 - em_mask[:, :, None] * em_col[None, None, :])
+
+    # 2. Vertical neon red studio tube on far right edge + crimson spill
+    tube_vert = np.clip((yy - 660.0) / 140.0, 0.0, 1.0) * np.clip((1880.0 - yy) / 120.0, 0.0, 1.0)
+    spill = np.exp(-((CANVAS_W - 1.0 - xx) / 95.0) ** 2) * tube_vert * 0.48
+    core_wide = np.exp(-((CANVAS_W - 1.0 - xx) / 20.0) ** 2) * tube_vert * 0.92
+    core_hot = np.exp(-((CANVAS_W - 1.0 - xx) / 6.5) ** 2) * tube_vert * 0.95
+
+    red_spill_col = np.array([239.0 / 255.0, 48.0 / 255.0, 48.0 / 255.0], dtype=np.float32)
+    red_core_col = np.array([1.0, 210.0 / 255.0, 210.0 / 255.0], dtype=np.float32)
+    rgb = 1.0 - (1.0 - rgb) * (1.0 - (spill[:, :, None] + core_wide[:, :, None] * 0.65) * red_spill_col)
+    rgb = np.clip(rgb + core_hot[:, :, None] * red_core_col * 0.78, 0.0, 1.0)
+
+    # 3. Subtle bottom/left edge vignette for depth
+    vx = (xx - CANVAS_W * 0.52) / (CANVAS_W * 0.56)
+    vy = (yy - CANVAS_H * 0.58) / (CANVAS_H * 0.52)
+    vr = np.sqrt(vx * vx + vy * vy)
+    vig = 1.0 - np.clip((vr - 0.72) / 0.55, 0.0, 1.0) ** 1.8 * 0.28
+    rgb = np.clip(rgb * vig[:, :, None], 0.0, 1.0)
+
+    return Image.fromarray((rgb * 255.0).round().astype(np.uint8), "RGB")
+
+
+def apply_color_moody_grade(canvas: Image.Image) -> Image.Image:
+    """Apply moody editorial contrast preserving real studio colors."""
+    arr = np.asarray(canvas, dtype=np.float32) / 255.0
+    arr = np.clip((arr - 0.5) * 1.12 + 0.485, 0.0, 1.0)
+    return Image.fromarray((arr * 255.0).round().astype(np.uint8), "RGB")
+
+
+def apply_top_black_fade(
+    canvas: Image.Image, frame_top_y: int, top_fade_end: int
+) -> Image.Image:
+    """Smoothstep fade to pure #000000 across top region so no seam shows at frame_top_y."""
+    arr = np.asarray(canvas, dtype=np.float32)
+    fade_end = max(frame_top_y + 180, int(top_fade_end))
+    fade_start = max(frame_top_y, min(540 if frame_top_y == 0 else frame_top_y, fade_end - 260))
+    if frame_top_y == 0:
+        fade_start = min(460, max(0, fade_end - 260))
+
+    yy = np.arange(CANVAS_H, dtype=np.float32)[:, None]
+    u = np.clip((yy - float(fade_start)) / max(1.0, float(fade_end - fade_start)), 0.0, 1.0)
+    keep = (3.0 * u * u - 2.0 * u * u * u)[:, :, None]
+    out = np.clip(arr * keep, 0.0, 255.0).astype(np.uint8)
+    return Image.fromarray(out, "RGB")
+
+
+def draw_topic_headline(
+    canvas: Image.Image,
+    lines: list[str],
+    font_path: Path,
+    fsize: int,
+    text_y: int,
+    blend: str,
+) -> Image.Image:
+    """Draw 1-2 lines of bold topic text using RGB difference invert or soft-shadow white."""
+    font = ImageFont.truetype(str(font_path), int(fsize))
+    line_step = int(round(fsize * 1.12))
+
+    if blend == "invert":
+        mask = Image.new("RGB", (CANVAS_W, CANVAS_H), (0, 0, 0))
+        mdraw = ImageDraw.Draw(mask)
+        for idx, line in enumerate(lines):
+            mdraw.text((112, int(text_y) + idx * line_step), line, font=font, fill=(255, 255, 255))
+        bg_arr = np.asarray(canvas, dtype=np.int16)
+        mk_arr = np.asarray(mask, dtype=np.int16)
+        diff = np.abs(bg_arr - mk_arr).clip(0, 255).astype(np.uint8)
+        return Image.fromarray(diff, "RGB")
+
+    rgba = canvas.convert("RGBA")
+    overlay = Image.new("RGBA", (CANVAS_W, CANVAS_H), (0, 0, 0, 0))
+    odraw = ImageDraw.Draw(overlay)
+    for idx, line in enumerate(lines):
+        ly = int(text_y) + idx * line_step
+        odraw.text((112, ly + 4), line, font=font, fill=(0, 0, 0, 95))
+    overlay = overlay.filter(ImageFilter.GaussianBlur(radius=4))
+    tdraw = ImageDraw.Draw(overlay)
+    for idx, line in enumerate(lines):
+        ly = int(text_y) + idx * line_step
+        tdraw.text((112, ly), line, font=font, fill=(255, 255, 255, 244))
+    return Image.alpha_composite(rgba, overlay).convert("RGB")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Render a 1080x1920 Topic + Face vertical podcast thumbnail."
     )
-    parser.add_argument("--portrait", required=True, help="Input portrait image path.")
+    parser.add_argument("--portrait", required=True, help="Input frame or portrait image path.")
     parser.add_argument("--topic", required=True, help="1-2 line topic text (use \\n for break).")
     parser.add_argument("--output", required=True, help="Output PNG/JPG thumbnail path.")
     parser.add_argument("--font", default=DEFAULT_FONT, help="Headline TTF font path.")
@@ -89,7 +226,25 @@ def main() -> None:
     parser.add_argument(
         "--grade-bw",
         action="store_true",
-        help="Apply offline high-contrast B&W + subtle emerald/red rim grade to raw frames.",
+        help="Apply offline high-contrast B&W + emerald/red rim grade (alias for --grade-mode bw_emerald_red).",
+    )
+    parser.add_argument(
+        "--grade-mode",
+        choices=["none", "bw_emerald_red", "color_moody"],
+        default="none",
+        help="Thumbnail color grade preset. Default: none.",
+    )
+    parser.add_argument(
+        "--crop-x",
+        type=float,
+        default=0.50,
+        help="Normalized horizontal focal center (0.0-1.0) for 16:9 frames. Default: 0.50.",
+    )
+    parser.add_argument(
+        "--frame-height",
+        type=int,
+        default=1340,
+        help="Scaled height when placing 16:9 frame into lower 1080x1920 area. Default: 1340.",
     )
     parser.add_argument(
         "--text-y",
@@ -111,7 +266,6 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    ffmpeg_bin = require_bin("ffmpeg")
     portrait_path = Path(args.portrait).expanduser().resolve()
     if not portrait_path.exists():
         sys.exit(f"Error: portrait image not found: {portrait_path}")
@@ -119,105 +273,23 @@ def main() -> None:
     out_path = Path(args.output).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     font_path = resolve_font(args.font)
-    font_esc = escape_ff_path(font_path)
 
     lines = format_topic(args.topic, args.keep_case)
     fsize = pick_fontsize(lines)
-    line_step = int(round(fsize * 1.15))
 
-    fade_start = min(450, max(0, args.top_fade_end - 220))
-    fade_span = max(1, args.top_fade_end - fade_start)
+    src_img = Image.open(portrait_path).convert("RGB")
+    canvas, frame_top_y = compose_base_canvas(src_img, args.crop_x, args.frame_height)
 
-    with tempfile.TemporaryDirectory(prefix="podthumb_") as tmp:
-        tmp_dir = Path(tmp)
-        filters: list[str] = [
-            f"[0:v]scale=w='iw*max({CANVAS_W}/iw,{CANVAS_H}/ih)':"
-            f"h='ih*max({CANVAS_W}/iw,{CANVAS_H}/ih)',"
-            f"crop={CANVAS_W}:{CANVAS_H},setsar=1,format=rgba[base]"
-        ]
-        cur = "base"
+    grade_mode = "bw_emerald_red" if args.grade_bw else args.grade_mode
+    if grade_mode == "bw_emerald_red":
+        canvas = apply_bw_emerald_red_grade(canvas, frame_top_y)
+    elif grade_mode == "color_moody":
+        canvas = apply_color_moody_grade(canvas)
 
-        if args.grade_bw:
-            filters.append(
-                f"[{cur}]hue=s=0,eq=contrast=1.28:brightness=-0.04,format=rgba[bw]"
-            )
-            filters.append(
-                f"color=c=0x064E3B:s={CANVAS_W}x{CANVAS_H},format=rgba,"
-                f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
-                f"a='if(gt(Y,680),clip(round(125*(1-hypot((X-340)/520,(Y-1220)/540))),0,125),0)'[emerald]"
-            )
-            filters.append("[bw][emerald]overlay=0:0[bw_em]")
-            filters.append(
-                f"color=c=0xEF4444:s={CANVAS_W}x{CANVAS_H},format=rgba,"
-                f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
-                f"a='if(gt(Y,720)*gt(X,1010),clip(round(200*(X-1010)/70),0,200),0)'[redrim]"
-            )
-            filters.append("[bw_em][redrim]overlay=0:0[graded]")
-            cur = "graded"
-
-        # Smooth pure-black top fade so topic text sits cleanly in pitch black
-        filters.append(
-            f"color=c=black:s={CANVAS_W}x{CANVAS_H},format=rgba,"
-            f"geq=r='0':g='0':b='0':"
-            f"a='if(lt(Y,{fade_start}),255,"
-            f"if(lt(Y,{args.top_fade_end}),round(255*(1-(Y-{fade_start})/{fade_span:.1f})),0))'[topfade]"
-        )
-        filters.append(f"[{cur}][topfade]overlay=0:0[stage_fade]")
-        cur = "stage_fade"
-
-        if args.blend == "invert":
-            mask_lbl = "txt_mask_0"
-            filters.append(f"color=c=black:s={CANVAS_W}x{CANVAS_H}:d=0.1[{mask_lbl}]")
-            m_cur = mask_lbl
-            for idx, line in enumerate(lines):
-                txt_file = tmp_dir / f"line_{idx}.txt"
-                txt_file.write_text(line, encoding="utf-8", newline="\n")
-                m_next = f"txt_mask_{idx + 1}"
-                ly = args.text_y + idx * line_step
-                filters.append(
-                    f"[{m_cur}]drawtext=fontfile='{font_esc}':textfile='{escape_ff_path(txt_file)}':"
-                    f"expansion=none:fontsize={fsize}:fontcolor=white:x=112:y={ly}[{m_next}]"
-                )
-                m_cur = m_next
-            filters.append(f"[{cur}]format=gbrp[fade_gbrp]")
-            filters.append(f"[{m_cur}]format=gbrp[mask_gbrp]")
-            filters.append("[fade_gbrp][mask_gbrp]blend=all_mode=difference,format=rgb24[v_out]")
-        else:
-            for idx, line in enumerate(lines):
-                txt_file = tmp_dir / f"line_{idx}.txt"
-                txt_file.write_text(line, encoding="utf-8", newline="\n")
-                next_lbl = f"stage_t{idx}"
-                ly = args.text_y + idx * line_step
-                filters.append(
-                    f"[{cur}]drawtext=fontfile='{font_esc}':textfile='{escape_ff_path(txt_file)}':"
-                    f"expansion=none:fontsize={fsize}:fontcolor=white@0.95:"
-                    f"shadowcolor=black@0.35:shadowx=0:shadowy=4:x=112:y={ly}[{next_lbl}]"
-                )
-                cur = next_lbl
-
-            filters.append(f"[{cur}]format=rgb24[v_out]")
-        filter_script = tmp_dir / "thumb_filters.txt"
-        filter_script.write_text(";\n".join(filters), encoding="utf-8")
-
-        cmd = [
-            ffmpeg_bin,
-            "-y",
-            "-i",
-            str(portrait_path),
-            "-/filter_complex",
-            str(filter_script),
-            "-map",
-            "[v_out]",
-            "-frames:v",
-            "1",
-            str(out_path),
-        ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0:
-            print(res.stderr, file=sys.stderr)
-            sys.exit(f"FFmpeg thumbnail render failed with exit code {res.returncode}")
-
-    print(f"Rendered thumbnail: {out_path} ({CANVAS_W}x{CANVAS_H})")
+    canvas = apply_top_black_fade(canvas, frame_top_y, args.top_fade_end)
+    canvas = draw_topic_headline(canvas, lines, font_path, fsize, args.text_y, args.blend)
+    canvas.save(out_path, quality=95)
+    print(f"Rendered thumbnail: {out_path} ({CANVAS_W}x{CANVAS_H}, grade={grade_mode})")
 
 
 if __name__ == "__main__":
