@@ -8,6 +8,7 @@ Antigravity skill for turning raw long-form podcasts into high-retention `1080×
 - **Auto-Inbox (`clip inbox`):** Scans `E:\Creatives\VIDEO - HUSTLE\Ai editor\podcast_Shorts\Inbox - Copy\`, detects briefs/watermarks/settings, outputs ready Shorts to `Ready_to_Post\`, and logs timestamps in `.done.json`.
 - **Transcription & Captioning:** Whisper word-level timing (`transcribe_podcast.py`) + lowercase `Poppins ExtraBold` RGB-invert captions (`generate_ass_captions.py`).
 - **Dark-Cinema Editorial Render:** Profile header + rounded frame + smooth cosine zoom pulses + head tracking (`render_podcast_clip.py`) layered with `Garamond Italic` optical-defocus reveals, `1px` ivory hairlines, film grain, and `52 Hz` sub-breaths (`render_cinematic_editorial.py`). Private handle/avatar defaults can be stored locally in gitignored `local_brand.json`.
+- **Engagement, B-Roll & Sound Design Gate:** Enforces never-dead B-roll movement, topic-matched visual assets, mandatory per-scene SFX & ambient audio (never music alone), a 7-field B-roll scene plan format, and a 6-point final quality check.
 - **Portrait Thumbnails:** Dark monochrome + emerald/red rim aesthetic with RGB-inverted lowercase `Poppins ExtraBold` topic text (`generate_thumbnail.py`).
 
 ## Repository Layout

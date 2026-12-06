@@ -54,20 +54,60 @@ Use [render_cinematic_editorial.py](../scripts/render_cinematic_editorial.py) (`
 B-roll is **narrative reinforcement**, not wallpaper.
 
 ### When to Cut to B-Roll
-- Cut **on stressed nouns or visual verbs** (e.g., *"scrolling at 2 AM"*, *"empty notebook"*, *"city skyline at dusk"*).
-- Duration: **1.8 to 3.5 seconds** per cutaway. Aim for a visual pattern interrupt every **8–14 seconds** (either B-roll, a tight zoom cut, or a minimal graphic).
-- Never use cheesy corporate stock (fake handshakes, smiling office teams). Match the clip's dark/moody or editorial tone.
+- **Never-Dead B-Roll:** Never hold a motionless still image or a long static B-roll shot on screen without movement or visual purpose.
+- Cut **on stressed nouns or visual verbs** (e.g., *"scrolling at 2 AM"*, *"empty notebook"*, *"city skyline at dusk"*) using short, well-timed clips that match the narration.
+- Duration: **1.8 to 3.5 seconds** per cutaway. Aim for a meaningful visual transition whenever narration shifts to a new point (every **8–14 seconds** max via B-roll, motion, graphics, text overlays, or camera changes).
+- **Mandatory Motion:** Whenever a B-roll scene stays longer than `1.5s`, inject intentional movement via zooms, pans, smooth transitions, animated elements, or changing camera angles—never hold a static image.
+- Never use cheesy corporate stock (fake handshakes, smiling office teams). Match the clip's dark/moody editorial tone.
 
 ### Where to Source B-Roll
 1. **Local Media Folders:** Check user-supplied B-roll folders first, especially `E:\Creatives\VIDEO - HUSTLE\WHOP CLIP\VIDEOS TO BE CLIPED\SOURCES\broll\` (and `SOURCES\` if present). Remember: movie B-roll is only allowed on organic posts, never on "real campaign footage only" briefs.
-2. **Bespoke Minimal Editorial Stills (`image-generator`):** When no stock clip fits, generate dark minimal editorial artwork, architectural photography, or sleek abstract/conceptual visuals via `image-generator` (explicitly prompting: *dark moody minimalist editorial style, clean composition, zero random gibberish text*) and animate with `--broll-json` (`"ken_burns": true`), which smoothly scales and crops inside the exact `roundCorner: 0.18` rounded window!
+2. **Topic-Matched Visual Assets & Custom Generation:** When allowed by the Stage 0 Campaign Compliance Checklist, find, download, or custom-generate copyright-safe visual assets that support the scene and Dark-Cinema Editorial palette (`#000000`, `#F7F4EE`, clean monochrome/emerald/amber accents):
+   - Floating money, cash, coins, and dollar signs (subtle, dark-graded — never cartoonish).
+   - Clouds, smoke, particles, and atmospheric depth overlays.
+   - Technology icons, sleek digital interfaces, and futuristic HUD elements.
+   - Charts, graphs, statistics, and animated numbers.
+   - Minimal arrows, symbols, icons, and infographic elements.
+   - Transparent PNG overlays and decorative visual assets chosen strictly by topic and scene (never random clutter).
+   Animate all stills via `--broll-json` (`"ken_burns": true`), pans, push-wipes, or layered motion graphics inside the rounded window.
 3. **Framing Continuity:** Always place B-roll **inside the same rounded-corner window** (`980×1000`, `roundCorner: 0.18`) beneath the profile header so the layout never jumps awkwardly between aspect ratios.
 
 ---
 
-## 4. Sound Design & Audio Polish
+## 4. Sound Design & Audio Polish (Required)
 
 1. **Dialogue Loudness:** Normalize speech to **`-14 LUFS` / `-1 dBTP`** (`loudnorm`) so mobile viewers never strain or get blasted.
 2. **Jump-Cut Smoothing:** Trim pauses longer than `0.45s` (`--cuts-json`) while keeping `0.08–0.15s` natural micro-breaths and full genuine laughs so speech never sounds robotic.
-3. **Subtle Music Bed:** Music is ON by default (`assets/music/default_bed.mp3`). Normalize the music bed to **`-24 LUFS`** (range `-20 LUFS` louder to `-28 LUFS` quieter) with gentle 3–5 dB `sidechaincompress` ducking (`threshold=0.06:ratio=2.5`) triggered by voice—never push it below audibility. For maximum emotional punch, fade music out under a vulnerable closing line.
-4. **Micro SFX (Optional):** Soft low-pass whooshes or subtle UI ticks (`-22 dB`) timed exactly to `stat_card` or B-roll entrances make minimal graphics feel tactile and high-budget.
+3. **Subtle Music Bed:** Music is ON by default (`assets/music/default_bed.mp3`). Normalize the music bed to **`-24 LUFS`** (range `-20 LUFS` louder to `-28 LUFS` quieter) with gentle 3–5 dB `sidechaincompress` ducking (`threshold=0.06:ratio=2.5`) matched to emotion and pacing. **Do NOT rely solely on background music.**
+4. **Required Scene Sound Effects (`--sfx-json`):** Newly generated or cutaway B-roll must **never be silent**. Layer scene-appropriate audio synchronized directly with visual movements:
+   - **Ambient & Environmental SFX:** Subtle room tone, crowd murmur, rain, wind, city hum, or studio texture under real-world B-roll scenes.
+   - **Transitions & Fast Motion:** Clean high-passed whooshes timed to push-wipes, zooms, and scene cuts (`-4.0` to `-10 dB`).
+   - **Impacts & UI Accents:** `52 Hz` warm sub-breaths (`-17 dB`) / soft bass impacts on dark-cinema peaks, plus subtle clicks, chimes, or interface sounds *only* when an on-screen digital UI, chart, or notification element motivates them.
+
+---
+
+## 5. Engagement, B-Roll, Visual Assets & Sound Design Rules (Mandatory)
+
+Follow these 6 production rules on every podcast clip and B-roll edit:
+
+1. **B-Roll Must Never Feel Dead:** Avoid holding one static shot too long; keep clips short and timed to narration; add zooms, pans, transitions, animated elements, or angle changes whenever a scene needs extra time; use cutaways, overlays, and motion graphics to kill visual dead air.
+2. **Sound Design Is Required:** Every B-roll scene must pair ambient/environmental SFX, synchronized transition whooshes, and subtle impacts/UI sounds (where motivated) alongside emotion-matched music—never music alone and never silent B-roll.
+3. **Use Graphics and Visual Assets Intentionally:** Source or custom-generate high-quality, copyright-safe overlays (money/coins, smoke/particles, tech/digital elements, charts/stats/animated numbers, arrows/infographic symbols, transparent PNGs) tailored strictly to the narration and brand aesthetic (honoring Stage 0 AI/external-footage bans when active).
+4. **Keep the Video Visually Active:** Combine B-roll, subtle camera motion (even in explanatory parts), text callouts highlighting key words/numbers/names/stats, and clean transitions when narration moves to a new point—without repetitive effects or clutter.
+5. **B-Roll Scene Output Format (Plan Every Scene With All 7 Fields):**
+   1. **Narration or script segment**
+   2. **Recommended B-roll footage**
+   3. **Suggested movement or animation**
+   4. **Sound effects and ambient audio**
+   5. **Additional graphics or assets needed**
+   6. **Suggested duration**
+   7. **Transition to the next scene**
+6. **Final 6-Point Quality Check:**
+   - Does any B-roll stay too long without meaningful movement?
+   - Are there silent scenes that should have sound effects?
+   - Are there awkward pauses or visual dead-air moments?
+   - Does the sound match the action?
+   - Are graphics supporting the story?
+   - Does every scene maintain viewer interest?
+
+> **Ultimate Goal:** Create engaging, professional, fast-paced videos where visuals, narration, music, and sound effects work together. Never allow a scene to feel empty, awkward, unnecessarily long, or lifeless.
