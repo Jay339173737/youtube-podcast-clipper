@@ -39,10 +39,29 @@ When the user says `"clip inbox"`, `"check for new podcasts"`, or drops a folder
    python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\scan_inbox.py
    ```
 2. For each pending job folder returned:
-   - Auto-detect the video file, `settings.txt` (`clips`, `platform`, `music`, `music_lufs`, `broll`), campaign brief (`briefs`), and `watermark` image.
+    - Auto-detect the video file, `settings.txt` (`clips`, `platform`, `style`, `camera`, `crop_x`/`y`, `safe_left`/`right`, `broll`, `transitions`, `sfx`, `music`, `music_lufs`, `captions`, `profile`), campaign brief (`briefs`), and `watermark` image.
    - **Stage 0 Compliance Auto-Check:** If a brief file is present, read it and lock in all campaign rules automatically (pause only if the brief mandates a watermark that is missing from the folder). If **no** brief file is present in the folder, ask once: *"No campaign brief found in `<folder>` — is this an organic post, or do you have a brief to attach?"* before rendering.
    - Run **Stages 1–8** automatically, outputting finished Shorts + `thumbnails\clip_0X_thumb.png` + `post_captions.txt` into `E:\Creatives\VIDEO - HUSTLE\Ai editor\podcast_Shorts\Ready_to_Post\<folder-name>\` and writing `<inbox-folder>\.done.json` with the rendered clip timestamps (so future *"5 more clips"* requests never repeat timestamps).
    - Print all Stage 8 copy-ready Titles, Hook Captions, Credits/CTAs, Required Hashtags, and the Ready-to-Post summary block (including the thumbnails) directly in chat.
+
+---
+
+## Creative Controls (`settings.txt` & Prompt Overrides)
+
+Specify any of these controls in `<inbox-folder>\settings.txt` or in chat to steer style, camera framing, B-roll density, transitions, and sound without guesswork:
+
+| Control | Options *(Default in Bold)* | CLI / Effect |
+| --- | --- | --- |
+| `style` | **`dark_cinema`**, `kinetic_editorial`, `concept_broll`, `campaign_strict` | Garamond minimalism vs. Premiere/AE dark grid + `#ECE7D5` parchment kinetic type (`kinetic_editorial`) vs. full concept cards vs. episode-only campaign |
+| `camera` | `locked`, **`slow_push`**, `punch_cuts`, `track_face` | `render_podcast_clip.py --camera-mode`. Keep **`slow_push`** or **`punch_cuts`** on locked tripod studio podcasts; use `track_face` *only* if the speaker walks or shifts seats |
+| `crop_x` / `crop_y` | **`auto`** (`0.50`..`0.65`) / **`0.48`** | `--crop-x` / `--crop-y` focal anchor after inspecting 1 raw source frame |
+| `safe_left` / `safe_right` | **`0.0`** / **`1.0`** | `--safe-left` / `--safe-right` margin clamp (e.g., `safe_left=0.22` trims out corner studio logos) |
+| `broll` | **`auto`**, `minimal`, `balanced`, `fast`, `off` | Pattern-interrupt frequency & stock/kinetic cutaway density (`off` disables cutaways) |
+| `transitions` | `hard_cut`, `whip_blur`, `push_wipe`, **`mixed`** | Reserve `whip_blur`/`push_wipe` for max `2–3` major reveals; use clean `hard_cut` returning to speaker |
+| `sfx` | `subtle`, **`cinematic`**, `punchy`, `off` | Ambient layers, `52 Hz` sub-breaths, transition whooshes & action-synced foley |
+| `music_lufs` | `-20`..`-30` (**`-24`**) | Music bed target loudness (`--no-music` or `music=off` disables) |
+| `captions` | **`invert`**, `editorial_small`, `off` | RGB-difference lowercase `Poppins ExtraBold` captions or muted editorial captions |
+| `profile` | **`on`**, `off` | Top avatar + local handle + verified badge (`off` adds `--no-profile`) |
 
 ---
 
@@ -104,8 +123,10 @@ Read [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md)
   - **Source & Assets:** Check the job's `Broll\` folder first, then `E:\Creatives\VIDEO - HUSTLE\WHOP CLIP\VIDEOS TO BE CLIPED\SOURCES\broll\`, or source/custom-generate copyright-safe topic assets (money/coins, smoke/particles, tech/digital interfaces, charts/stats/animated numbers, arrows/infographics, clean transparent PNG overlays) matching the narration and dark-cinema aesthetic—never random clutter. Visually inspect clips via a contact sheet before using (zero logos/watermarks when briefs ban logos).
   - **Keep Every Scene Visually Active:** Never hold a motionless still or prolonged static shot; use crisp `1.8–3.5s` cutaways on stressed nouns/verbs, trigger visual changes on new narration points, highlight important words/numbers/names/statistics, and add subtle motion (zooms, pans, smooth transitions, animated elements, angle shifts) even during explanatory stretches without repetitive clutter. Keep opening hooks, editorial pillars, and climax payoffs on the speaker's face.
 - **7-Field B-Roll Scene Output Format (Required When Planning B-Roll):** For every planned B-roll scene, specify all 7 items: `(1)` Narration or script segment, `(2)` Recommended B-roll footage, `(3)` Suggested movement or animation, `(4)` Sound effects and ambient audio, `(5)` Additional graphics or assets needed, `(6)` Suggested duration, `(7)` Transition to next scene.
-- **Smooth Zoom-In / Zoom-Out Pulses (`--beats-json`):** Use smooth cosine `zoom_pulses` (`base_zoom: 1.04`, `in_dur: 0.28–0.30`, `hold_dur: 1.35–1.45`, `out_dur: 0.30`, `target_zoom: 1.14–1.18`) synced to peak emphasis beats (avoid sudden snap/jitter ramps so faces never clip or shimmer).
-- **Selective Head Tracking (`--track-face`):** Pass `--track-face` alongside `"track_windows"` in `--beats-json` (`opencv-python-headless==4.11.0.86`) to lock smoothly onto the speaker's face during emotional/active windows.
+- **Camera & Framing Discipline (Never Erratic or "Confusing"):**
+  - **Inspect 1 raw `16:9` source frame first** to measure the speaker's horizontal center (`--crop-x`, e.g., `0.60` if seated right) and set `--safe-left` / `--safe-right` so any corner podcast watermark (e.g. `MODERN | WISDOM` at `x ≤ 0.20`) is excluded before rendering.
+  - **NEVER use `--camera-mode track_face` on locked-off tripod studio podcasts:** Haar cascade face-tracking swims sideways on subtle gesture shifts and pulls corner logos into frame. Default to `--camera-mode slow_push` (gentle 1-way creep `1.04 → 1.09`) or `--camera-mode punch_cuts` (1-way creeps + clean B-cam tight punch-in cuts via `ramps` in `--beats-json`). Avoid repetitive zoom-in/zoom-out yo-yo pulses on talking heads.
+  - **Transition Discipline:** Mix transitions purposefully — use snappy `0.18s` directional motion-blur whips or `0.22s` push-wipes ONLY for major plate/B-roll reveals (max `2–3` per Short), and return back to the speaker via **clean hard cuts** so viewers never feel dizzy.
 - **Editorial Typography Plan (`clip_0X_editorial.json`):** Author a restrained `--editorial-json` for [render_cinematic_editorial.py](./scripts/render_cinematic_editorial.py) containing:
   - `credit` (`0.6–4.2s`, `y=1308`): `1px` ivory hairline + tracked `Poppins-Medium` speaker name + `Poppins-Light` show/role.
   - `pillar` / `accent` (`2–4` moments max): tracked `Poppins-Light` eyebrow + `1px` hairline + `Garamond Italic` optical-defocus title placed in clean dark negative space away from faces, mic arms, B-roll cutaways, watermarks, and bottom captions.
@@ -139,7 +160,9 @@ python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\rend
   --hook "line one hook here\nline two hook here" `
   --broll-json "<work-dir>\clip_01_broll.json" `
   --beats-json "<work-dir>\clip_01_beats.json" `
-  --track-face `
+  --camera-mode slow_push `
+  --crop-x 0.50 `
+  --safe-left 0.0 `
   --sfx-json "<work-dir>\clip_01_sfx.json" `
   --subtitles "<work-dir>\clip_01_invert.ass" `
   --caption-blend invert `

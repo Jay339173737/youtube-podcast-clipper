@@ -308,6 +308,7 @@ def build_zoom_and_shake_exprs(
         ramp_expr = f"({base_zoom:.4f})"
     else:
         ramp_parts = []
+        active_parts = []
         for r in ramps:
             st = float(r["start"])
             en = float(r["end"])
@@ -315,10 +316,15 @@ def build_zoom_and_shake_exprs(
                 continue
             zf = float(r.get("from", base_zoom))
             zt = float(r.get("to", base_zoom))
+            cond = f"gte(t\\,{st:.3f})*lt(t\\,{en:.3f})"
+            active_parts.append(cond)
             ramp_parts.append(
-                f"between(t\\,{st:.3f}\\,{en:.3f})*({zf:.4f}+({zt - zf:.4f})*(t-{st:.3f})/{en - st:.3f})"
+                f"{cond}*({zf:.4f}+({zt - zf:.4f})*(t-{st:.3f})/{en - st:.3f})"
             )
-        ramp_expr = f"({'+'.join(ramp_parts)})" if ramp_parts else f"({base_zoom:.4f})"
+        if ramp_parts:
+            ramp_expr = f"if(({'+'.join(active_parts)})\\,({'+'.join(ramp_parts)})\\,{base_zoom:.4f})"
+        else:
+            ramp_expr = f"({base_zoom:.4f})"
 
     pulse_parts = []
     for p in pulses:
@@ -500,9 +506,39 @@ def main() -> None:
     parser.add_argument("--beats-json", default=None, help="Optional hard-edit zoom/shake beats JSON.")
     parser.add_argument("--sfx-json", default=None, help="Optional synced SFX JSON list.")
     parser.add_argument(
+        "--camera-mode",
+        choices=["locked", "slow_push", "punch_cuts", "track_face"],
+        default="slow_push",
+        help="Camera motion style. Default 'slow_push' locks framing onto crop-x/crop-y without erratic tracking. Use 'track_face' only for moving/multi-cam speakers.",
+    )
+    parser.add_argument(
+        "--crop-x",
+        type=float,
+        default=0.50,
+        help="Normalized horizontal focal point (0.0-1.0) for tripod/punch-cut framing (e.g., 0.60 for right-seated speaker).",
+    )
+    parser.add_argument(
+        "--crop-y",
+        type=float,
+        default=0.48,
+        help="Normalized vertical focal point (0.0-1.0).",
+    )
+    parser.add_argument(
+        "--safe-left",
+        type=float,
+        default=0.0,
+        help="Minimum normalized left crop boundary (0.0-0.45) to exclude source corner logos.",
+    )
+    parser.add_argument(
+        "--safe-right",
+        type=float,
+        default=1.0,
+        help="Maximum normalized right crop boundary (0.55-1.0) to exclude source corner logos.",
+    )
+    parser.add_argument(
         "--track-face",
         action="store_true",
-        help="Enable selective OpenCV speaker face tracking inside track_windows.",
+        help="Alias for --camera-mode track_face (use only for moving/multi-cam speakers).",
     )
     parser.add_argument(
         "--music",
@@ -609,8 +645,9 @@ def main() -> None:
     sfx_list = load_json_arg(args.sfx_json, list)
     src_has_audio = has_audio_stream(ffprobe_bin, input_path)
 
+    camera_mode = "track_face" if args.track_face else args.camera_mode
     face_kfs: list[tuple[float, float, float]] = []
-    if args.track_face:
+    if camera_mode == "track_face":
         print("Computing selective face-tracking keyframes...")
         face_kfs = compute_face_track(
             input_path, cuts, total_dur, beats.get("track_windows")
@@ -753,36 +790,40 @@ def main() -> None:
                     f"{''.join(concat_inputs)}concat=n={n_cuts}:v=1:a=0[v_joined]"
                 )
 
-        # Scale/crop speaker into rounded window with dynamic zooms, shake & selective face tracking
-        if beats or args.track_face:
+        # Scale/crop speaker into rounded window honoring camera_mode, crop_x/y & safe logo margins
+        safe_l = max(0.0, min(0.45, float(args.safe_left)))
+        safe_r = max(safe_l + 0.35, min(1.0, float(args.safe_right)))
+        crop_x = max(0.05, min(0.95, float(args.crop_x)))
+        crop_y = max(0.05, min(0.95, float(args.crop_y)))
+
+        if camera_mode == "track_face" and face_kfs:
+            cx_expr = build_pwl_expr([(k[0], k[1]) for k in face_kfs])
+            cy_expr = build_pwl_expr([(k[0], k[2]) for k in face_kfs])
+        else:
+            cx_expr = f"{crop_x:.4f}"
+            cy_expr = f"{crop_y:.4f}"
+
+        if camera_mode == "locked":
+            static_z = max(1.03, float(beats.get("base_zoom", args.zoom)))
+            zoom_expr, sx_expr, sy_expr = f"({static_z:.4f})", "0", "0"
+        elif beats and (beats.get("ramps") or beats.get("zoom_pulses") or beats.get("impacts")):
             zoom_expr, sx_expr, sy_expr = build_zoom_and_shake_exprs(
                 beats, args.zoom, total_dur
             )
-            if face_kfs:
-                cx_expr = build_pwl_expr([(k[0], k[1]) for k in face_kfs])
-                cy_expr = build_pwl_expr([(k[0], k[2]) for k in face_kfs])
-            else:
-                cx_expr = "0.5000"
-                cy_expr = "0.5000"
-            filters.append(
-                f"[v_joined]fps={FPS:.4f},"
-                f"scale=w='trunc(iw*max({WIN_W}/iw\\,{WIN_H}/ih)*({zoom_expr})/2)*2':"
-                f"h='trunc(ih*max({WIN_W}/iw\\,{WIN_H}/ih)*({zoom_expr})/2)*2':eval=frame,"
-                f"crop=w={WIN_W}:h={WIN_H}:"
-                f"x='clip(({cx_expr})*iw-{WIN_W // 2}+({sx_expr})\\,0\\,iw-{WIN_W})':"
-                f"y='clip(({cy_expr})*ih-{WIN_H // 2}+({sy_expr})\\,0\\,ih-{WIN_H})',"
-                f"setsar=1[v_win_base]"
-            )
         else:
-            push = max(1.0, args.zoom)
-            filters.append(
-                f"[v_joined]fps={FPS:.4f},"
-                f"scale=w='iw*max({WIN_W}/iw,{WIN_H}/ih)':h='ih*max({WIN_W}/iw,{WIN_H}/ih)',"
-                f"crop={WIN_W}:{WIN_H},"
-                f"scale=w='trunc({WIN_W}*(1+{push - 1:.4f}*t/{total_dur:.3f})/2)*2':"
-                f"h='trunc({WIN_H}*(1+{push - 1:.4f}*t/{total_dur:.3f})/2)*2':eval=frame,"
-                f"crop={WIN_W}:{WIN_H},setsar=1[v_win_base]"
-            )
+            push_span = max(0.0, (args.zoom if args.zoom > 1.03 else 1.08) - 1.03)
+            zoom_expr = f"(1.0300+{push_span:.4f}*t/{total_dur:.3f})"
+            sx_expr, sy_expr = "0", "0"
+
+        filters.append(
+            f"[v_joined]fps={FPS:.4f},"
+            f"scale=w='trunc(iw*max({WIN_W}/iw\\,{WIN_H}/ih)*({zoom_expr})/2)*2':"
+            f"h='trunc(ih*max({WIN_W}/iw\\,{WIN_H}/ih)*({zoom_expr})/2)*2':eval=frame,"
+            f"crop=w={WIN_W}:h={WIN_H}:"
+            f"x='clip(({cx_expr})*iw-{WIN_W // 2}+({sx_expr})\\,{safe_l:.4f}*iw\\,max({safe_l:.4f}*iw\\,{safe_r:.4f}*iw-{WIN_W}))':"
+            f"y='clip(({cy_expr})*ih-{WIN_H // 2}+({sy_expr})\\,0\\,ih-{WIN_H})',"
+            f"setsar=1[v_win_base]"
+        )
 
         # 2. Layer B-roll cutaways inside the exact video window before rounding
         cur_win = "v_win_base"

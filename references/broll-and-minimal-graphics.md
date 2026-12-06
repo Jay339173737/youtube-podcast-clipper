@@ -46,6 +46,17 @@ Use [render_cinematic_editorial.py](../scripts/render_cinematic_editorial.py) (`
 
 ---
 
+## 2B. `kinetic_editorial` Style Preset (High-Contrast Tactile Typography)
+
+When `style=kinetic_editorial` is selected (for modern Premiere/After Effects editorial pacing across business, psychology, or philosophy podcasts):
+
+- **Rock-Solid Camera Framing:** Lock the speaker dead-center (`--camera-mode punch_cuts` or `slow_push` + `--crop-x`), using 1-way slow creeps (`1.04 → 1.09`) or motivated B-cam tight punch-ins (`1.16`). Never run erratic face-tracking or yo-yo zoom pulses on locked-off studio cameras.
+- **Stark Black `1px` Architectural Grid Plate:** Pure black `#050507` canvas with delicate `1px` charcoal grid lines (`#1B1E26`), stacked crisp white sans text, and **one pivotal keyword** framed inside a sharp crimson (`#D9382E`) or amber (`#E5A93C`) highlight box.
+- **Warm Editorial Parchment Plate (`#ECE7D5`):** Stark charcoal ink (`#111111`) building word-by-word on cadence and landing on a classical **Garamond Italic** hero word + `1px` rule — creating an unmistakable high-craft brightness reset between dark speaker shots.
+- **Motivated Mixed Transitions:** Enter major kinetic plates with a snappy `0.18s` horizontal directional motion-blur whip (`whip_blur`) or clean dissolve; return back to the speaker via a **clean hard cut** so authority resets instantly without "elevator wipe" fatigue.
+
+---
+
 ## 3. Strategic B-Roll Integration
 
 > [!CAUTION]

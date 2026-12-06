@@ -16,9 +16,19 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 DEFAULT_SETTINGS = {
     "clips": "5",
     "platform": "youtube",
+    "style": "dark_cinema",       # dark_cinema | kinetic_editorial | concept_broll | campaign_strict
+    "camera": "slow_push",        # locked | slow_push | punch_cuts | track_face
+    "crop_x": "auto",             # auto (inspect 1 frame) | 0.50..0.65
+    "crop_y": "0.48",
+    "safe_left": "0.0",           # e.g. 0.22 to crop out source left-corner logo
+    "safe_right": "1.0",
+    "broll": "auto",              # auto | minimal | balanced | fast | off
+    "transitions": "mixed",       # hard_cut | whip_blur | push_wipe | mixed
+    "sfx": "cinematic",           # subtle | cinematic | punchy | off
     "music": "default",
     "music_lufs": "-24",
-    "broll": "auto",
+    "captions": "invert",         # invert | editorial_small | off
+    "profile": "on",              # on | off
 }
 
 
