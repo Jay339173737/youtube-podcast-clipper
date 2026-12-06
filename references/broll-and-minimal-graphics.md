@@ -16,7 +16,7 @@ Modern top-performing podcast edits follow a **"raw-premium" (Swiss-tech / edito
   - Editorial / minimal: Pure white pill `#FFFFFF` with `#0A0A0C` dark text
 
 ### Typography Rules
-- **Font:** `TikTok-Display-Medium.ttf` (CapCut `1204` default) for hooks and headers; clean neo-grotesque sans (`Inter`, `Segoe UI`, `TikTok-Display-Medium`) for callouts and stats.
+- **Font:** Bundled `assets/fonts/TikTokSans-Medium.ttf` (`TikTokSans-SemiBold.ttf` for handles/punchlines, `Inter-Medium.ttf` fallback) for airy, readable hooks (`x=88`, `56–58px`, `1.46×` line pitch, `--hook-style clean|punch`); clean neo-grotesque sans (`Inter`, `Poppins`, `TikTokSans`) for callouts and stats.
 - **Anchored Kinetic Emphasis:** Keep callouts cleanly anchored to a grid—never chaotic, rainbow karaoke flashing all over the screen.
 - **Tabular Clarity:** Use short labels (`3–5 words` max per card) + 1 large number or key phrase so viewers absorb it in `< 1.0s`.
 

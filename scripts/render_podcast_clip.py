@@ -10,25 +10,38 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 from pathlib import Path
 
-DEFAULT_AVATAR = (
-    r"C:\Users\jayro\AppData\Local\CapCut\User Data\Presets\Combination\Resources"
-    r"\c000e74334afaf146e9c9ca5656e666d.jpg"
+SKILL_ROOT = Path(__file__).resolve().parent.parent
+ASSETS_FONTS = SKILL_ROOT / "assets" / "fonts"
+_LOCAL_APPDATA = Path(os.environ.get("LOCALAPPDATA", r"C:\Users\jayro\AppData\Local"))
+
+DEFAULT_AVATAR = str(
+    _LOCAL_APPDATA
+    / "CapCut"
+    / "User Data"
+    / "Presets"
+    / "Combination"
+    / "Resources"
+    / "c000e74334afaf146e9c9ca5656e666d.jpg"
 )
-DEFAULT_BADGE = (
-    r"C:\Users\jayro\AppData\Local\CapCut\User Data\Presets\Combination\Resources"
-    r"\ab984babbeffb9ebe0e608d461f6734a.jpg"
+DEFAULT_BADGE = str(
+    _LOCAL_APPDATA
+    / "CapCut"
+    / "User Data"
+    / "Presets"
+    / "Combination"
+    / "Resources"
+    / "ab984babbeffb9ebe0e608d461f6734a.jpg"
 )
-DEFAULT_FONT = (
-    r"C:\Users\jayro\AppData\Local\CapCut\User Data\Cache\effect\7291877133331206658"
-    r"\db445fa3da0c1ede16100ae398ee64c2\TikTok-Display-Medium.ttf"
-)
-USER_FONTS_DIR = r"C:\Users\jayro\AppData\Local\Microsoft\Windows\Fonts"
+DEFAULT_FONT = str(ASSETS_FONTS / "TikTokSans-Medium.ttf")
+DEFAULT_HANDLE_FONT = str(ASSETS_FONTS / "TikTokSans-SemiBold.ttf")
+USER_FONTS_DIR = str(_LOCAL_APPDATA / "Microsoft" / "Windows" / "Fonts")
 FALLBACK_FONTS = [
-    r"C:\Windows\Fonts\segoeuib.ttf",
-    r"C:\Windows\Fonts\arialbd.ttf",
+    str(ASSETS_FONTS / "Inter-Medium.ttf"),
+    str(Path(USER_FONTS_DIR) / "Poppins-Medium.ttf"),
+    r"C:\Windows\Fonts\segoeui.ttf",
+    r"C:\Windows\Fonts\arial.ttf",
 ]
 
 CANVAS_W = 1080
@@ -73,12 +86,23 @@ def escape_ff_path(path: Path) -> str:
 
 
 def resolve_font(font_arg: str) -> Path:
-    """Return requested font or a verified Windows fallback."""
+    """Return requested font or a verified clean Medium/Regular fallback."""
     candidates = [Path(font_arg)] + [Path(f) for f in FALLBACK_FONTS]
     for c in candidates:
         if c.exists():
             return c
     sys.exit("Error: no usable TTF font found.")
+
+
+def resolve_handle_font(font_path: Path) -> Path:
+    """Return SemiBold companion font for handles/punchlines when available."""
+    if font_path.resolve() == Path(DEFAULT_FONT).resolve() and Path(DEFAULT_HANDLE_FONT).exists():
+        return Path(DEFAULT_HANDLE_FONT)
+    if font_path.stem.endswith("-Medium"):
+        semi = font_path.with_name(font_path.stem[:-7] + "-SemiBold" + font_path.suffix)
+        if semi.exists():
+            return semi
+    return font_path
 
 
 def stage_subtitle_fonts(
@@ -98,16 +122,46 @@ def stage_subtitle_fonts(
     return stage
 
 
-def format_hook(raw_hook: str) -> str:
-    """Format hook into at most 2 crisp lines."""
+def format_hook_lines(raw_hook: str) -> list[str]:
+    """Format hook into at most 2 balanced lines."""
     normalized = raw_hook.replace("\\n", "\n").strip()
     if "\n" in normalized:
         lines = [ln.strip() for ln in normalized.splitlines() if ln.strip()][:2]
-        return "\n".join(lines)
-    wrapped = textwrap.wrap(normalized, width=32)
-    if len(wrapped) <= 2:
-        return "\n".join(wrapped)
-    return "\n".join([wrapped[0], " ".join(wrapped[1:])])
+        return lines or [""]
+    collapsed = " ".join(normalized.split())
+    if len(collapsed) > 30 and " " in collapsed:
+        mid = len(collapsed) / 2.0
+        spaces = [i for i, ch in enumerate(collapsed) if ch == " "]
+        split_at = min(spaces, key=lambda idx: abs(idx - mid))
+        left = collapsed[:split_at].strip()
+        right = collapsed[split_at + 1 :].strip()
+        if left and right:
+            return [left, right]
+    return [collapsed]
+
+
+def compute_hook_layout(
+    lines: list[str], override_size: int, no_profile: bool
+) -> tuple[int, int, int]:
+    """Return (hook_size, line_pitch, hook_y) sized to avoid clipping and match airy leading."""
+    if override_size > 0:
+        hook_size = override_size
+    else:
+        max_len = max((len(ln) for ln in lines), default=1)
+        if max_len <= 31:
+            hook_size = 58
+        elif max_len <= 34:
+            hook_size = 54
+        elif max_len <= 37:
+            hook_size = 50
+        else:
+            hook_size = max(44, int(round(58 * 31.0 / max_len)))
+    line_pitch = int(round(hook_size * 1.46))
+    if len(lines) >= 2:
+        hook_y = 404 if no_profile else 388
+    else:
+        hook_y = 442 if no_profile else 432
+    return hook_size, line_pitch, hook_y
 
 
 def build_rounded_rect_mask_expr(w: int, h: int, r: int) -> str:
@@ -491,6 +545,18 @@ def main() -> None:
         help="Optional JSON list of {start, end} segments to jump-cut together.",
     )
     parser.add_argument("--hook", required=True, help="2-line header hook text.")
+    parser.add_argument(
+        "--hook-style",
+        choices=["clean", "punch"],
+        default="clean",
+        help="On-screen hook style: 'clean' (Medium white) or 'punch' (soft setup + SemiBold white line 2).",
+    )
+    parser.add_argument(
+        "--hook-size",
+        type=int,
+        default=0,
+        help="Optional hook font size override in px (0 = auto-fit from 58px down to 44px).",
+    )
     parser.add_argument("--output", required=True, help="Output MP4 file path.")
     parser.add_argument("--handle", default=default_handle, help="Header handle text.")
     parser.add_argument(
@@ -616,6 +682,12 @@ def main() -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     font_path = resolve_font(args.font)
+    handle_font_path = resolve_handle_font(font_path)
+    hook_lines = format_hook_lines(args.hook)
+    hook_size, line_pitch, hook_y = compute_hook_layout(
+        hook_lines, args.hook_size, args.no_profile
+    )
+    print(f"Hook font: {font_path.name} (size={hook_size}px, style={args.hook_style})")
     avatar_path = Path(args.avatar).expanduser().resolve()
     badge_path = Path(args.badge).expanduser().resolve()
 
@@ -656,8 +728,11 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="podcast_clip_") as tmp:
         tmp_dir = Path(tmp)
-        hook_file = tmp_dir / "hook.txt"
-        hook_file.write_text(format_hook(args.hook), encoding="utf-8", newline="\n")
+        hook_line_files: list[Path] = []
+        for i, line_txt in enumerate(hook_lines):
+            lf = tmp_dir / f"hook_line_{i}.txt"
+            lf.write_text(line_txt, encoding="utf-8", newline="\n")
+            hook_line_files.append(lf)
         handle_file = tmp_dir / "handle.txt"
         handle_file.write_text(args.handle, encoding="utf-8", newline="\n")
 
@@ -870,7 +945,7 @@ def main() -> None:
 
         # 5. Header: circular avatar, channel handle, verified badge, 2-line hook
         if avatar_idx is not None:
-            av_sz = 148
+            av_sz = 138
             av_mask = build_circle_mask_expr(av_sz)
             filters.append(
                 f"[{avatar_idx}:v]crop=min(iw\\,ih):min(iw\\,ih):(iw-min(iw\\,ih))*0.58:0,"
@@ -884,20 +959,21 @@ def main() -> None:
                 f"[av_rgba][av_mask]alphamerge,"
                 f"loop=loop=-1:size=1:start=0,fps={FPS:.4f},trim=duration={total_dur:.3f}[av_circ]"
             )
-            filters.append(f"[{cur_stage}][av_circ]overlay=88:205:shortest=1[stage_av]")
+            filters.append(f"[{cur_stage}][av_circ]overlay=88:194:shortest=1[stage_av]")
             cur_stage = "stage_av"
 
         font_esc = escape_ff_path(font_path)
+        handle_font_esc = escape_ff_path(handle_font_path)
         if not args.no_profile:
             filters.append(
-                f"[{cur_stage}]drawtext=fontfile='{font_esc}':textfile='{escape_ff_path(handle_file)}':"
-                f"expansion=none:fontsize=52:fontcolor=white:x=262:y=252[stage_handle]"
+                f"[{cur_stage}]drawtext=fontfile='{handle_font_esc}':textfile='{escape_ff_path(handle_file)}':"
+                f"expansion=none:fontsize=46:fontcolor=0xF2F2F2:x=246:y=240[stage_handle]"
             )
             cur_stage = "stage_handle"
 
         if badge_idx is not None:
-            bd_sz = 48
-            bd_x = 262 + max(len(args.handle), 4) * 29 + 10
+            bd_sz = 42
+            bd_x = 246 + int(round(max(len(args.handle), 4) * 26.5)) + 14
             filters.append(
                 f"[{badge_idx}:v]scale={bd_sz}:{bd_sz},format=rgba,"
                 f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
@@ -905,15 +981,24 @@ def main() -> None:
                 f"gt(r(X,Y),210)*gt(g(X,Y),210)*gt(b(X,Y),210),0,255)',"
                 f"loop=loop=-1:size=1:start=0,fps={FPS:.4f},trim=duration={total_dur:.3f}[bd_clean]"
             )
-            filters.append(f"[{cur_stage}][bd_clean]overlay={bd_x}:255:shortest=1[stage_bd]")
+            filters.append(f"[{cur_stage}][bd_clean]overlay={bd_x}:242:shortest=1[stage_bd]")
             cur_stage = "stage_bd"
 
-        hook_y = 420 if args.no_profile else 392
-        filters.append(
-            f"[{cur_stage}]drawtext=fontfile='{font_esc}':textfile='{escape_ff_path(hook_file)}':"
-            f"expansion=none:fontsize=50:fontcolor=white:line_spacing=12:x=108:y={hook_y}[stage_hook]"
-        )
-        cur_stage = "stage_hook"
+        for i, line_file in enumerate(hook_line_files):
+            line_font = font_esc
+            line_color = "white"
+            if args.hook_style == "punch" and len(hook_line_files) >= 2:
+                if i == 0:
+                    line_color = "0xD4D4D8"
+                else:
+                    line_font = handle_font_esc
+                    line_color = "white"
+            line_lbl = f"stage_hook_{i}"
+            filters.append(
+                f"[{cur_stage}]drawtext=fontfile='{line_font}':textfile='{escape_ff_path(line_file)}':"
+                f"expansion=none:fontsize={hook_size}:fontcolor={line_color}:x=88:y={hook_y + i * line_pitch}[{line_lbl}]"
+            )
+            cur_stage = line_lbl
 
         # 6. Minimal modern graphic cards
         if graphics:
@@ -944,7 +1029,7 @@ def main() -> None:
             else:
                 filters.append(
                     f"[{cur_stage}]subtitles='{sub_esc}':fontsdir='{sub_fonts_esc}':force_style="
-                    f"'FontName=TikTok Display Medium,FontSize=16,PrimaryColour=&H00FFFFFF,"
+                    f"'FontName=TikTok Sans,FontSize=16,PrimaryColour=&H00FFFFFF,"
                     f"OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,"
                     f"Alignment=2,MarginV=360'[stage_sub]"
                 )

@@ -13,7 +13,7 @@ Verified directly from `E:\CAPCUT_DRAFTS\CapCut Drafts\1204\draft_content.json` 
 | **Draft Registry** | CapCut Desktop draft index | `C:\Users\jayro\AppData\Local\CapCut\User Data\Projects\com.lveditor.draft\root_meta_info.json` |
 | **Avatar Image** | Circular bust w/ red sunglasses (`626×470`) | `C:\Users\jayro\AppData\Local\CapCut\User Data\Presets\Combination\Resources\c000e74334afaf146e9c9ca5656e666d.jpg` |
 | **Verified Badge** | Blue checkmark badge (`1000×1000`) | `C:\Users\jayro\AppData\Local\CapCut\User Data\Presets\Combination\Resources\ab984babbeffb9ebe0e608d461f6734a.jpg` |
-| **Font (`TikTok-Display-Medium`)** | Header handle & 2-line white hook text | `C:\Users\jayro\AppData\Local\CapCut\User Data\Cache\effect\7291877133331206658\db445fa3da0c1ede16100ae398ee64c2\TikTok-Display-Medium.ttf` |
+| **Font (`TikTokSans-Medium` / `SemiBold`)** | Bundled readable header handle & 2-line hook text (replaces volatile CapCut cache font) | `./assets/fonts/TikTokSans-Medium.ttf` (`Inter-Medium.ttf` fallback) |
 
 ---
 
@@ -23,10 +23,10 @@ CapCut stores transforms in normalized coordinates (`[-1, 1]` from canvas center
 
 ### Header (Profile Handle + 2-Line Hook)
 - **Background:** Solid black `#000000` (`1080×1920`).
-- **Avatar (`c000e743...jpg`):** Circular mask, positioned upper-left (`~150×150 px` at `x ≈ 84, y ≈ 205` in `1202` framing, or `~142×142` at `x ≈ 90, y ≈ 322` in `1204` high-centered framing).
-- **Handle Text:** Channel handle (configured via gitignored `local_brand.json`, `PODCAST_CLIPPER_HANDLE`, or `--handle`) in white `#FFFFFF` using `TikTok-Display-Medium.ttf` (`~52–56 px`), aligned vertically with avatar center (`x ≈ 258, y ≈ 252`).
-- **Blue Verified Badge (`ab984bab...jpg`):** Circularly masked to strip white square background, `~48×48 px` immediately right of the channel handle (`x ≈ 612, y ≈ 256`).
-- **2-Line Hook Text:** White `#FFFFFF`, `TikTok-Display-Medium.ttf`, `~48–52 px`, 2 lines max, starting around `x = 112, y = 395` (`line_spacing = 12`).
+- **Avatar (`c000e743...jpg`):** Circular mask, positioned upper-left (`138×138 px` at `x = 88, y = 194` in `render_podcast_clip.py`, or `~142×142` at `x ≈ 90, y ≈ 322` in `1204` high-centered framing).
+- **Handle Text:** Channel handle (configured via gitignored `local_brand.json`, `PODCAST_CLIPPER_HANDLE`, or `--handle`) in crisp `#F2F2F2` using `TikTokSans-SemiBold.ttf` (`46 px`), aligned vertically with avatar center (`x = 246, y = 240`).
+- **Blue Verified Badge (`ab984bab...jpg`):** Circularly masked to strip white square background, `42×42 px` immediately right of the channel handle (`y = 242`).
+- **2-Line Hook Text:** Airy `#FFFFFF` (`--hook-style clean`, or soft `#D4D4D8` setup + `#FFFFFF` SemiBold punchline via `--hook-style punch`), `TikTokSans-Medium.ttf`, `58 px` auto-fitting down to `44 px` for longer lines, balanced 2-line wrap, left-aligned on the avatar rail (`x = 88, y = 388` / `404` with `--no-profile`, generous `1.46×` line pitch).
 
 ### Rounded Video Window (`1202` `common_mask` Geometry)
 From `1202/draft_content.json`:

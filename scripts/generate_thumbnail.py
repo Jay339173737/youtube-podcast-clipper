@@ -15,7 +15,7 @@ CANVAS_W = 1080
 CANVAS_H = 1920
 DEFAULT_FONT = r"C:\Users\jayro\AppData\Local\Microsoft\Windows\Fonts\Poppins-ExtraBold.ttf"
 FALLBACK_FONTS = [
-    r"C:\Users\jayro\AppData\Local\CapCut\User Data\Cache\effect\7291877133331206658\db445fa3da0c1ede16100ae398ee64c2\TikTok-Display-Medium.ttf",
+    str(Path(__file__).resolve().parent.parent / "assets" / "fonts" / "TikTokSans-SemiBold.ttf"),
     r"C:\Windows\Fonts\segoeuib.ttf",
     r"C:\Windows\Fonts\arialbd.ttf",
 ]

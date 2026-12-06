@@ -180,7 +180,7 @@ Before presenting finished clips to the user:
 1. Extract 6–8 key moments per rendered clip (start, B-cam punch-in, hero script lockups, end) and stitch them into **1 tiled contact-sheet PNG per clip** (e.g., `scale=540:960,tile=3x2` or `4x2` via FFmpeg) instead of reading many separate PNGs (saves vision tokens).
 2. Inspect each clip's **contact sheet** via `read_file` to confirm:
    - Circular avatar, channel handle, and blue verified badge align cleanly with zero white-square artifacts (unless `--no-profile` was explicitly requested).
-   - 2-line hook text fits comfortably inside margins with `TikTok-Display-Medium.ttf`.
+   - 2-line hook text uses the bundled clean `TikTokSans-Medium.ttf` standard (`x=88`, `~56–58px` auto-fit, airy `1.46×` line pitch, `#FFFFFF`, zero heavy bold fallback) and fits comfortably inside horizontal margins.
    - Video stays cleanly masked inside `roundCorner: 0.18`, speaker remains rock-solid centered, and zero corner source logos leak in.
    - Mixed-font text stacks sit cleanly at speaker chest/mic height (clear of face/mouth/eyes), white tight-tracked sans + golden `#F5B82E` brush script render sharply with soft shadows and zero letter clipping, and zero AI-slop clutter was added.
    - **Campaign Compliance Audit:** If a brief applies, verify watermark/no-logo rules on every frame, zero banned AI footage was included, and `post_captions.txt` contains every required hashtag, credit, and CTA.
