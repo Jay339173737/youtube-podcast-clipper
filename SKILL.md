@@ -114,27 +114,26 @@ From `transcript_segments.txt`, shortlist **5–10 candidate clips** (`22–58s`
 
 ---
 
-## Stage 4: Plan Text Stacking, Clean Camera & Audio
+## Stage 4: Plan Fast Word-Synced Text Stacking, Analog Textures & Camera
 
-Read [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md) and apply the clean **Speaker-First `text_stack` format** by default while keeping the **brand header locked** (circular avatar, local channel handle from gitignored `local_brand.json` / `PODCAST_CLIPPER_HANDLE` / `--handle`, blue verified badge, `TikTok-Display-Medium.ttf` 2-line hook, pure black `#000000` canvas, and rounded video window):
-- **Design Restraint (Zero "AI Slop" Overlays):** Stay **100% on the speaker** by default (`broll=off`). Do **NOT** add generated concept cards, spinning graphics, UI widgets, glowing charts, coins, boxes, or strokes/outlines unless the user explicitly asks for B-roll. Let authentic speaker emotion + crisp stacked typography carry the retention.
-- **Mixed-Font Text Stacking Plan (`clip_0X_stacks.json`):** The stacked lockups *are* the captions (render base clip without `--subtitles`):
-  - Pair crisp white tight-tracked `Poppins-SemiBold.ttf` (natural sentence case / lowercase, 100% opacity, subtle soft shadow only) with golden-amber **`#F5B82E`** brush-calligraphic script ([Yellowtail-Regular.ttf](./assets/fonts/Yellowtail-Regular.ttf)) strictly for `3–5` pivotal emphasis words per clip.
-  - Anchor lockups at speaker lower-chest / mic height (`--anchor-y 690` inside the `980×1000` window) so they never block the speaker's eyes, face, or mouth.
-  - Alternate 4 lockup layouts (`simple` 1–2 line white phrases, `tier3` 3-tier `white / gold script / white`, `bento_left` `big numeral + 2 right lines / gold script`, and `bento_script` `gold script + 2 right lines / gold script`) timed dynamically to spoken chunks.
+Read [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md) and apply the clean **Fast Kinetic `text_stack` + Analog Texture format** by default while keeping the **brand header locked** (circular avatar, local channel handle from gitignored `local_brand.json` / `PODCAST_CLIPPER_HANDLE` / `--handle`, blue verified badge, `TikTok-Display-Medium.ttf` 2-line hook, pure black `#000000` canvas, and rounded video window):
+- **Design Restraint (Zero "AI Slop"):** Do **NOT** generate AI illustrations, vector icons, slot machines, floating coin particles, or sci-fi HUD boxes. Rely on **rapid word-by-word kinetic typography** (`~2.8–3.2` pops/sec), `12 fps` 35mm emulsion grain + `10 fps` subtle perimeter film dust across A-roll, **`1–2` matte off-white `#ECECE6` cotton rag paper typography plates** (`1.5–2.2s` each), and optional **`1–2` ultra-short (`1.8–2.2s`) logo-free real stock B-roll cuts** wrapped in `10 fps` paper grit/relief.
+- **Fast Word-Synced Kinetic Captions (`clip_0X_stacks.json` via [build_kinetic_stacks.py](./scripts/build_kinetic_stacks.py)):**
+  - Generate zero-drop word-level timings directly from `.ass` or Whisper JSON so every word enters cleanly on its spoken millisecond via a `0.12s` optical blur-deblur (`8px → 0px` + `0% → 100%` opacity, subtle `3px` vertical settle—zero scale-bounce overshoot and zero `>0.75s` frozen gaps).
+  - **2.1× Hierarchy Makes the Style:** Tuck small `Poppins-Medium` (`40–44px`) connectors top-left / bottom-right (`align: left/right`, interlocking leading) around bold `Poppins-ExtraBold` (`96–112px`) hero words (zero boxes, zero strokes, soft dark shadow on footage, crisp `#141518` ink on `#ECECE6` cotton rag plates, crimson **`#D9382E`** reserved strictly for `≤ 5%` of words). Also supports subtle warm gold `#F5B82E` or `Yellowtail` brush script accents when desired, and `blur_bg_at` spatial-scatter depth-blur blooms.
+  - Anchor lockups at chest/mic height (`--anchor-y 675`) on footage and optical center (`y ≈ 495`) on paper plates.
 - **Camera & Framing Discipline (Never Erratic or "Confusing"):**
   - **Inspect 1 raw `16:9` source frame first** to measure the speaker's horizontal center (`--crop-x`, e.g., `0.60` if seated right) and set `--safe-left` / `--safe-right` so any corner podcast watermark (`x ≤ 0.20`) is excluded before rendering.
-  - **NEVER use `--camera-mode track_face` on locked-off tripod studio podcasts:** Default to `--camera-mode punch_cuts` (slow 1-way creeps + motivated B-cam tight punch-in `1.15–1.18` on peak emotional beats via `ramps` in `--beats-json`) or `slow_push`. Avoid yo-yo zoom pulses.
-- **Clean Audio (`-14 LUFS` + Subtle `52 Hz` Sub-Breaths):**
+  - **NEVER use `--camera-mode track_face` on locked-off tripod studio podcasts:** Use `--camera-mode punch_cuts` for clean locked focal cuts between Medium (`1.04×`) and Tight (`1.18–1.20×`) synced to energy shifts (no dizzy yo-yo zoom pulses).
+- **Clean Audio (`-14 LUFS` + Restrained Accents):**
   - Speech normalized to `-14 LUFS`; background music **ON by default** using [default_bed.mp3](./assets/music/default_bed.mp3) (or job `music\`) around `--music-lufs -24.0` with gentle sidechain ducking under speech.
-  - Add only `2–4` whisper-subtle `52 Hz` sub-breaths (`-19 dB`, `"sub_breaths": [...]` in `clip_0X_stacks.json`) on peak gold-script moments—zero ticking/whoosh/arcade noise.
-- **Optional Opt-In B-Roll / Plates (`broll=minimal|auto` or `style=dark_cinema|kinetic_editorial`):** Only use [render_cinematic_editorial.py](./scripts/render_cinematic_editorial.py), visual B-roll assets, and the 7-field scene plan when the user explicitly asks for B-roll or editorial graphics (always honoring Stage 0 campaign bans on AI/external footage).
+  - Add only `2–4` whisper-subtle `52 Hz` sub-breaths (`-18.5 dB`) on peak words and soft high-passed transition air (`-12 dB`) strictly on major plate/B-roll cuts—never per-word click/tick spam.
 
 ---
 
 ## Stage 5: Render Clips (`text_stack` Default Format)
 
-First render the clean captionless base MP4 via [render_podcast_clip.py](./scripts/render_podcast_clip.py) (auto-reading your private handle from gitignored `local_brand.json`; add `--no-profile` only when asked, and omit `--watermark` when a campaign brief bans logos; use `--watermark-pos top_center` when required):
+First render the clean captionless base MP4 via [render_podcast_clip.py](./scripts/render_podcast_clip.py) (auto-reading your private handle from gitignored `local_brand.json`; add `--no-profile` only when asked, and omit `--watermark` when a campaign brief bans logos; pass `--broll-json` only if explicitly including 1–2 short logo-free real stock B-roll cuts):
 
 ```powershell
 python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\render_podcast_clip.py `
@@ -154,9 +153,14 @@ python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\rend
   --output "<work-dir>\clip_01_clean_base.mp4"
 ```
 
-Next apply the **Pinterest-style Mixed-Font Text Stacking pass** via [render_text_stack.py](./scripts/render_text_stack.py) to produce the final `1080×1920` MP4:
+Next generate a word-synced kinetic plan via [build_kinetic_stacks.py](./scripts/build_kinetic_stacks.py) (verifying `0 dropped words`) and composite the fast kinetic typography + `10–12 fps` analog paper/film textures via [render_text_stack.py](./scripts/render_text_stack.py) (pass `--watermark ...` here whenever paper plates are used on a watermarked campaign):
 
 ```powershell
+python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\build_kinetic_stacks.py `
+  --ass "<work-dir>\clip_01_invert.ass" `
+  --plates "8.40-10.35:offwhite_paper" `
+  --output "<work-dir>\clip_01_stacks.json"
+
 python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\render_text_stack.py `
   --input "<work-dir>\clip_01_clean_base.mp4" `
   --stacks-json "<work-dir>\clip_01_stacks.json" `

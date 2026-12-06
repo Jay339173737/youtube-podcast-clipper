@@ -47,6 +47,25 @@ try {
             exit 1
         }
 
+        # Pre-commit leak guard: prevent private handle in local_brand.json from being staged
+        $brandFile = Join-Path $repoRoot "local_brand.json"
+        if (Test-Path $brandFile) {
+            try {
+                $brandCfg = Get-Content $brandFile -Raw | ConvertFrom-Json
+                if ($brandCfg.handle) {
+                    $needle = ($brandCfg.handle -replace '^@', '').Trim()
+                    if ($needle.Length -ge 3) {
+                        $stagedDiff = & git diff --cached
+                        if ($stagedDiff -match [regex]::Escape($needle)) {
+                            & git reset HEAD | Out-Null
+                            Write-Error "ABORTED: Private handle '$($brandCfg.handle)' detected in staged diff. Remove it before committing."
+                            exit 1
+                        }
+                    }
+                }
+            } catch { }
+        }
+
         & git commit -m $Message
         if ($LASTEXITCODE -ne 0) {
             Write-Error "git commit failed."

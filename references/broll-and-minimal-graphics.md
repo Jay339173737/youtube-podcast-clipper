@@ -34,21 +34,18 @@ Keep all headers, graphics, and captions inside the safe envelope:
 
 ---
 
-## 2. Simple Stacked Editorial Typography (`text_stack` — Default)
+## 2. Fast Kinetic Stacking & Tactile Analog Texture System (`text_stack` — Default)
 
-Default look: **100% speaker-first A-roll** with clean, expressive mixed-font stacked typography via [render_text_stack.py](../scripts/render_text_stack.py) (`--stacks-json`). Zero generated AI B-roll cards, zero boxy UI widgets, zero arcade SFX, zero visual clutter:
+Combine **fast word-by-word kinetic typography** with a subtle **analog cotton-paper & 35mm emulsion texture system** (`assets/textures/`, generated cleanly via [generate_textures.py](../scripts/generate_textures.py)) and render through [render_text_stack.py](../scripts/render_text_stack.py):
 
-- **Typography Pairing:**
-  - **Primary Sans:** Crisp `#FFFFFF` tight-tracked `Poppins-SemiBold.ttf` (tracking `-1.2` to `-1.5px`, tight leading `~0.95`, natural sentence case / lowercase — never ALL-CAPS).
-  - **Accent Script:** Bold flowing brush-calligraphic script ([Yellowtail-Regular.ttf](../assets/fonts/Yellowtail-Regular.ttf) or [GreatVibes-Regular.ttf](../assets/fonts/GreatVibes-Regular.ttf)) at `~2.0×–2.5×` height in warm golden-amber **`#F5B82E`** reserved strictly for pivotal emphasis words.
-- **Flat, Clean Craft:** Render all visible lines at **100% full opacity** (no karaoke dimming) with only a subtle soft dark drop shadow (`GaussianBlur(radius=7)`, `alpha ~ 135`) — **zero strokes/outlines, zero background boxes/pills, zero neon glow**.
-- **Placement:** Centered cleanly in the lower-chest / broadcast-mic anchor (`--anchor-y 690` inside the `980×1000` rounded window) so every stack stays clear of the speaker's face, eyes, and beard.
-- **4 Lockup Templates:**
-  1. `simple`: 1–2 centered white sans lines (`"to where" / "I am"`).
-  2. `tier3`: white sans above/below an oversized gold script word whose ascenders/descenders subtly kiss the adjacent lines (`"all their" / "content" / "and even"`).
-  3. `bento_left`: large white sans numeral/keyword on left + 2 tightly stacked white sans lines right + sweeping gold script underneath (`"0" + "and I had / to get back" + "followers"`).
-  4. `bento_script`: oversized gold script top-left + 2 tightly stacked white sans lines right + wide gold script underneath (`"Grow" + "your account / and get as" + "many views"`).
-- **Audio Restraint:** `-14 LUFS` voice + subtle ducked music bed (`-24 LUFS`) + optional whisper-subtle `52 Hz` warm sub-breaths (`-19 dB`) on `3–4` hero gold-script lockups only.
+- **Word-by-Word Kinetic Velocity (`0.12s` Blur-Deblur Pops):**
+  - Every spoken word pops in individually on its exact millisecond via **`GaussianBlur(8px → 0px)` + opacity `0% → 100%` + `3px` vertical settle** (`~2.8–3.2` pops/sec, zero stagnant `>0.75s` freezes, zero tacky scale-bounce). Use [build_kinetic_stacks.py](../scripts/build_kinetic_stacks.py) to auto-sync 100% of spoken words without drops.
+  - **Asymmetric `2.1×` Hierarchy (`kinetic_stack` & `paper_plate`):** Tuck `Poppins-Medium` (`40–44px`) connectors (`small`) top-left and bottom-right (`align: left/right`, interlocking leading) around bold `Poppins-ExtraBold` (`96–112px`) hero words (`hero` / `bold` / `red` / `gold`), keeping `100%` crisp opacity, zero outlines/boxes, and reserving crimson **`#D9382E`** strictly for `≤ 5%` of words. Legacy mixed-script lockups (`simple`, `tier3`, `bento_left`, `bento_script`) + `Yellowtail` brush accents (`#F5B82E`) and `blur_bg_at` spatial-scatter depth-blur blooms are also supported.
+- **Tactile Analog Texture System (`assets/textures/`, `980×1000`):**
+  - **`offwhite_paper` (`paper_editorial_light.jpg`):** `#ECECE6` uncoated rag paper with pulp noise & subtle fold shadows cropped at **`10 fps`** (`±10px` boil) + `12 fps` 35mm grain (`8%`), ink **`#141518`** + crimson **`#D9382E`** (`1–2` brief `1.5–2.2s` polarity-reset plates per Short).
+  - **`dark_paper` (`paper_charcoal_dark.jpg`):** `#0D0E12` matte linen/charcoal card stock (`10 fps` boil + grain/dust).
+  - **A-Roll Analog Pass:** `film_grain_35mm_01..06` (`12 fps`, `soft_light 14%`) + perimeter-biased `film_dust_scratches_01..06` (`10 fps`, `screen 10%`) + soft edge vignette.
+  - **Tactile B-Roll Wrap (`broll_windows`):** When `1–2` ultra-short (`1.8–2.2s`) logo-free real stock shots are enabled, lift black floor (`RGB 14`), optionally hold B-roll at `12–15 fps` editorial cadence (`hold_fps`), and wrap with `10 fps` crumpled-paper **`broll_paper_grit`** (`multiply` on midtones) or **`broll_paper_relief`** (`soft_light` on dark footage) + `35mm` grain/dust — while keeping captions razor-crisp at **`29.97 fps` ON TOP**.
 
 ---
 

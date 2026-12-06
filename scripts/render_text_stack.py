@@ -1,23 +1,34 @@
 #!/usr/bin/env python3
-"""Render Pinterest-style mixed-font text stacking onto a clean speaker-first podcast clip."""
+"""Render fast word-synced kinetic typography & tactile analog textures onto a 1080x1920 podcast Short."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 
-PY314 = r"C:\Users\jayro\AppData\Local\Programs\Python\Python314\python.exe"
+
+def _find_py314() -> str | None:
+    local = os.environ.get("LOCALAPPDATA", "")
+    cand = Path(local) / "Programs" / "Python" / "Python314" / "python.exe"
+    return str(cand) if cand.exists() else None
+
+
 try:
+    import numpy as np
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
 except ImportError:
-    if Path(PY314).exists() and Path(sys.executable).resolve() != Path(PY314).resolve():
-        sys.exit(subprocess.call([PY314, *sys.argv]))
-    sys.exit("Error: Pillow (PIL) is required (install Pillow or run via Python 3.14).")
+    py314 = _find_py314()
+    if py314 and Path(sys.executable).resolve() != Path(py314).resolve():
+        sys.exit(subprocess.call([py314, *sys.argv]))
+    sys.exit("Error: Pillow (PIL) and NumPy are required (run via Python 3.14).")
 
 W = 1080
 H = 1920
@@ -29,19 +40,49 @@ WIN_H = 1000
 WIN_RADIUS = 52
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SANS = r"C:\Users\jayro\AppData\Local\Microsoft\Windows\Fonts\Poppins-SemiBold.ttf"
+TEX_DIR = SKILL_ROOT / "assets" / "textures"
+LOCAL_FONTS = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts"
+
+DEFAULT_SANS_MED = str(LOCAL_FONTS / "Poppins-Medium.ttf")
+DEFAULT_SANS_SEMI = str(LOCAL_FONTS / "Poppins-SemiBold.ttf")
+DEFAULT_SANS_BOLD = str(LOCAL_FONTS / "Poppins-ExtraBold.ttf")
+DEFAULT_SCRIPT = str(SKILL_ROOT / "assets" / "fonts" / "Yellowtail-Regular.ttf")
+DEFAULT_SERIF_IT = r"C:\Windows\Fonts\GARAIT.TTF"
+DEFAULT_WOOSH = r"E:\Creatives\VIDEO - HUSTLE\Ai editor\Commentary_Shorts\sound effects\woosh_CgcHxGh.mp3"
+
 FALLBACK_SANS = [
-    r"C:\Users\jayro\AppData\Local\Microsoft\Windows\Fonts\Poppins-Bold.ttf",
+    str(LOCAL_FONTS / "Poppins-SemiBold.ttf"),
+    str(LOCAL_FONTS / "Poppins-Bold.ttf"),
     r"C:\Windows\Fonts\segoeuib.ttf",
     r"C:\Windows\Fonts\arialbd.ttf",
 ]
-DEFAULT_SCRIPT = str(SKILL_ROOT / "assets" / "fonts" / "Yellowtail-Regular.ttf")
 FALLBACK_SCRIPT = [
     str(SKILL_ROOT / "assets" / "fonts" / "GreatVibes-Regular.ttf"),
     r"C:\Windows\Fonts\GARAIT.TTF",
 ]
+FALLBACK_SERIF_IT = [
+    r"C:\Windows\Fonts\georgiai.ttf",
+    r"C:\Windows\Fonts\ariali.ttf",
+]
 
 WHITE = (255, 255, 255)
+INK_DARK = (20, 21, 24)
+INK_CONNECTOR_LIGHT = (46, 48, 54)
+CRIMSON = (217, 56, 46)
+GOLD = (245, 184, 46)
+IVORY = (247, 244, 238)
+
+_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
+_DUMMY_DRAW = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
+
+
+def get_font(path: str, size: int) -> ImageFont.FreeTypeFont:
+    key = (path, int(size))
+    f = _FONT_CACHE.get(key)
+    if f is None:
+        f = ImageFont.truetype(path, int(size))
+        _FONT_CACHE[key] = f
+    return f
 
 
 def clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -61,42 +102,169 @@ def resolve_font(primary: str, fallbacks: list[str]) -> str:
 
 
 def parse_hex_color(hex_str: str) -> tuple[int, int, int]:
-    h = hex_str.strip().lstrip("#")
+    h = str(hex_str).strip().lstrip("#")
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
     if len(h) != 6:
-        return (245, 184, 46)
+        return GOLD
     return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
-def parse_el(val: str | dict | None, default_at: float) -> tuple[str, float] | None:
-    if val is None:
-        return None
-    if isinstance(val, dict):
-        txt = str(val.get("text", "")).strip()
-        if not txt:
-            return None
-        return txt, float(val.get("at", default_at))
-    txt = str(val).strip()
-    return (txt, default_at) if txt else None
+def escape_ff_path(path: Path) -> str:
+    return str(path).replace("\\", "/").replace(":", "\\:")
 
+
+def build_rounded_rect_mask_expr(w: int, h: int, r: int) -> str:
+    """Return FFmpeg geq lum expression for clean rounded rectangle corners."""
+    return (
+        f"if(gt(abs(X-{w / 2:.1f}),{w / 2 - r:.1f})*"
+        f"gt(abs(Y-{h / 2:.1f}),{h / 2 - r:.1f}),"
+        f"if(lte(hypot(abs(X-{w / 2:.1f})-{w / 2 - r:.1f},"
+        f"abs(Y-{h / 2:.1f})-{h / 2 - r:.1f}),{r:.1f}),255,0),255)"
+    )
+
+
+def watermark_xy_expr(pos: str, wm_w: int, wm_h: int) -> tuple[str, str]:
+    if pos == "top_center":
+        return f"({W}-{wm_w})/2", "612"
+    if pos == "bottom_right":
+        return f"{W}-{wm_w}-195", f"{WIN_Y + WIN_H - wm_h - 40}"
+    if pos == "upper_center":
+        return f"({W}-{wm_w})/2", f"{WIN_Y + 95}"
+    return f"{WIN_X + WIN_W - wm_w - 42}", f"{WIN_Y + 42}"
+
+
+# ---------------------------------------------------------------------------
+# Analog Texture Pool & Vectorized Compositors
+# ---------------------------------------------------------------------------
+
+class TexturePool:
+    def __init__(self, tex_dir: Path) -> None:
+        req = tex_dir / "paper_editorial_light.jpg"
+        if not req.exists():
+            gen_script = Path(__file__).resolve().parent / "generate_textures.py"
+            if gen_script.exists():
+                print("Generating procedural textures into assets/textures/ ...")
+                subprocess.check_call([sys.executable, str(gen_script)])
+
+        self.light_paper = np.asarray(Image.open(tex_dir / "paper_editorial_light.jpg").convert("RGB"), dtype=np.float32) / 255.0
+        self.dark_paper = np.asarray(Image.open(tex_dir / "paper_charcoal_dark.jpg").convert("RGB"), dtype=np.float32) / 255.0
+        self.grain_frames = [
+            np.asarray(Image.open(tex_dir / f"film_grain_35mm_{i:02d}.jpg").convert("RGB"), dtype=np.float32) / 255.0
+            for i in range(1, 7)
+        ]
+        self.dust_frames = [
+            np.asarray(Image.open(tex_dir / f"film_dust_scratches_{i:02d}.png").convert("RGB"), dtype=np.float32) / 255.0
+            for i in range(1, 7)
+        ]
+        self.grit_frames = [
+            np.asarray(Image.open(tex_dir / f"broll_paper_grit_{i:02d}.jpg").convert("RGB"), dtype=np.float32) / 255.0
+            for i in range(1, 5)
+        ]
+        self.relief_frames = [
+            np.asarray(Image.open(tex_dir / f"broll_paper_relief_{i:02d}.jpg").convert("RGB"), dtype=np.float32) / 255.0
+            for i in range(1, 5)
+        ]
+
+        # Vectorized A-roll perimeter vignette alpha mask (WIN_H, WIN_W, 1)
+        yy, xx = np.mgrid[0:WIN_H, 0:WIN_W].astype(np.float32)
+        dx = (xx - WIN_W * 0.50) / (WIN_W * 0.55)
+        dy = (yy - WIN_H * 0.45) / (WIN_H * 0.56)
+        r = np.sqrt(dx * dx + dy * dy)
+        edge = np.clip((r - 0.64) / 0.58, 0.0, 1.0)
+        self.vig_darkness = np.clip((edge ** 1.8) * 0.24, 0.0, 0.36)[:, :, None]
+
+        # Deterministic stepped ±10px jitter offsets for 10fps paper boil
+        self.boil_offsets = [(0, 0), (12, 8), (4, 18), (18, 12), (8, 4), (16, 16)]
+
+    def render_paper_frame(self, kind: str, t: float, fps_jitter: float = 10.0) -> Image.Image:
+        idx = int(t * max(1.0, fps_jitter)) % len(self.boil_offsets)
+        ox, oy = self.boil_offsets[idx]
+        src = self.light_paper if kind == "offwhite_paper" else self.dark_paper
+        # Stepped crop from 1060x1080 -> 980x1000
+        base = src[oy + 30 : oy + 30 + WIN_H, ox + 30 : ox + 30 + WIN_W]
+        g_idx = int(t * 12.0) % len(self.grain_frames)
+        grain = self.grain_frames[g_idx]
+        a = 0.08 if kind == "offwhite_paper" else 0.11
+        blended = blend_soft_light(base, grain, a)
+        if kind != "offwhite_paper":
+            d_idx = int(t * 10.0) % len(self.dust_frames)
+            blended = blend_screen(blended, self.dust_frames[d_idx], 0.14)
+        return Image.fromarray(np.clip(blended * 255.0, 0, 255).astype(np.uint8), mode="RGB")
+
+    def apply_aroll_analog(self, win_rgb: Image.Image, t: float, use_vig: bool = True) -> Image.Image:
+        arr = np.asarray(win_rgb, dtype=np.float32) / 255.0
+        if use_vig:
+            arr = arr * (1.0 - self.vig_darkness) + (4.0 / 255.0) * self.vig_darkness
+        g_idx = int(t * 12.0) % len(self.grain_frames)
+        d_idx = int(t * 10.0) % len(self.dust_frames)
+        arr = blend_soft_light(arr, self.grain_frames[g_idx], 0.14)
+        arr = blend_screen(arr, self.dust_frames[d_idx], 0.10)
+        return Image.fromarray(np.clip(arr * 255.0, 0, 255).astype(np.uint8), mode="RGB")
+
+    def apply_broll_analog(self, win_rgb: Image.Image, t: float, bw: dict) -> Image.Image:
+        arr = np.asarray(win_rgb, dtype=np.float32) / 255.0
+        # Matte editorial color/black-toe lift so textures remain tactile in dark areas
+        lift = float(bw.get("black_lift", 14.0)) / 255.0
+        arr = np.maximum(arr, lift)
+        arr = arr * (1.0 - self.vig_darkness * 1.15) + (8.0 / 255.0) * (self.vig_darkness * 1.15)
+
+        fps_j = float(bw.get("fps_jitter", 10.0))
+        tex_name = str(bw.get("texture", "paper_grit")).lower()
+        opacity = float(bw.get("opacity", 0.18))
+        mode = str(bw.get("blend", "multiply" if tex_name == "paper_grit" else "soft_light")).lower()
+
+        if tex_name in ("paper_relief", "relief"):
+            t_idx = int(t * fps_j) % len(self.relief_frames)
+            tex = self.relief_frames[t_idx]
+            arr = blend_soft_light(arr, tex, opacity)
+            # Also kiss highlights with light paper grit so speculars feel matte
+            g2_idx = int(t * fps_j) % len(self.grit_frames)
+            arr = blend_multiply(arr, self.grit_frames[g2_idx], opacity * 0.55)
+        else:
+            t_idx = int(t * fps_j) % len(self.grit_frames)
+            tex = self.grit_frames[t_idx]
+            arr = blend_soft_light(arr, tex, opacity) if mode == "soft_light" else blend_multiply(arr, tex, opacity)
+
+        g_idx = int(t * 12.0) % len(self.grain_frames)
+        arr = blend_soft_light(arr, self.grain_frames[g_idx], float(bw.get("grain_opacity", 0.22)))
+        if bw.get("dust", True):
+            d_idx = int(t * 10.0) % len(self.dust_frames)
+            arr = blend_screen(arr, self.dust_frames[d_idx], float(bw.get("dust_opacity", 0.26)))
+        return Image.fromarray(np.clip(arr * 255.0, 0, 255).astype(np.uint8), mode="RGB")
+
+
+def blend_multiply(b: np.ndarray, t: np.ndarray, a: float) -> np.ndarray:
+    return b * (1.0 - a + a * t)
+
+
+def blend_screen(b: np.ndarray, t: np.ndarray, a: float) -> np.ndarray:
+    return 1.0 - (1.0 - b) * (1.0 - a * t)
+
+
+def blend_soft_light(b: np.ndarray, t: np.ndarray, a: float) -> np.ndarray:
+    sl = (1.0 - 2.0 * t) * b * b + 2.0 * t * b
+    return b * (1.0 - a) + a * sl
+
+
+# ---------------------------------------------------------------------------
+# Sprite Measurement & Pre-Compiled Word/Lockup Engine
+# ---------------------------------------------------------------------------
 
 def measure_tracked(text: str, font: ImageFont.FreeTypeFont, tracking: float) -> tuple[int, int, int, int]:
-    """Return tight ink bounding box (w, h, y_top_offset, baseline_adjust) for tracked text."""
+    """Return tight ink bounds (w, h, ox, oy) and baseline metrics at given font."""
     if not text:
-        return 0, 0, 0, 0
-    dummy = Image.new("RGBA", (8, 8))
-    d = ImageDraw.Draw(dummy)
+        return 1, 1, 0, 0
     min_x, min_y = 10**9, 10**9
     max_x, max_y = -(10**9), -(10**9)
     cx = 0.0
     for idx, ch in enumerate(text):
-        bx = d.textbbox((0, 0), ch, font=font)
+        bx = _DUMMY_DRAW.textbbox((0, 0), ch, font=font)
         min_x = min(min_x, int(round(cx + bx[0])))
         min_y = min(min_y, bx[1])
         max_x = max(max_x, int(round(cx + bx[2])))
         max_y = max(max_y, bx[3])
-        adv = d.textlength(ch, font=font)
+        adv = _DUMMY_DRAW.textlength(ch, font=font)
         if idx < len(text) - 1:
             adv += tracking
         cx += adv
@@ -116,331 +284,606 @@ def draw_tracked_onto(
     cx = x
     for idx, ch in enumerate(text):
         d.text((cx, y), ch, font=font, fill=fill)
-        adv = d.textlength(ch, font=font)
+        adv = _DUMMY_DRAW.textlength(ch, font=font)
         if idx < len(text) - 1:
             adv += tracking
         cx += adv
 
 
-def build_text_sprite(
+def build_base_word_sprite(
     text: str,
     font_path: str,
     size_px: int,
     color_rgb: tuple[int, int, int],
     tracking_px: float,
-    appear_u: float,
     is_script: bool = False,
-) -> Image.Image | None:
-    """Render a crisp 2x-supersampled text piece with settle scale and transparent margins."""
-    if not text or appear_u <= 0.01:
-        return None
+) -> tuple[Image.Image, int, int, int, int]:
+    """Render 2x-supersampled crisp steady-state word sprite -> (sprite_1x, pad_1x, ink_w, ink_h, baseline_above_bottom)."""
     S = 2
-    alpha_u = clamp(appear_u)
-    settle = 0.95 + 0.05 * ease_out_cubic(alpha_u)
-    eff_size = max(12, int(round(size_px * S * settle)))
-    eff_track = 0.0 if is_script else tracking_px * S * settle
-    font = ImageFont.truetype(font_path, eff_size)
+    eff_size = max(12, int(round(size_px * S)))
+    eff_track = 0.0 if is_script else tracking_px * S
+    font = get_font(font_path, eff_size)
 
     if is_script:
-        dummy = Image.new("RGBA", (8, 8))
-        bx = ImageDraw.Draw(dummy).textbbox((0, 0), text, font=font)
+        bx = _DUMMY_DRAW.textbbox((0, 0), text, font=font)
         tw, th = max(2, bx[2] - bx[0]), max(2, bx[3] - bx[1])
         ox, oy = bx[0], bx[1]
     else:
         tw, th, ox, oy = measure_tracked(text, font, eff_track)
 
-    # Generous pad prevents script overhangs (f, g, y, j, S) from ever clipping
-    pad = 68 if is_script else 36
+    ascent, _ = font.getmetrics()
+    # Baseline distance from top of tight ink bbox = ascent - oy
+    baseline_from_top_1x = max(1, (ascent - oy) // S)
+
+    pad = 64 if is_script else 28
     cw = tw + pad * 2
     ch = th + pad * 2
     canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-    draw_x = pad - ox
-    draw_y = pad - oy
-    rgba = (*color_rgb, int(round(255 * alpha_u)))
-
+    rgba = (*color_rgb, 255)
     if is_script:
-        ImageDraw.Draw(canvas, "RGBA").text((draw_x, draw_y), text, font=font, fill=rgba)
+        ImageDraw.Draw(canvas, "RGBA").text((pad - ox, pad - oy), text, font=font, fill=rgba)
     else:
-        draw_tracked_onto(canvas, draw_x, draw_y, text, font, rgba, eff_track)
+        draw_tracked_onto(canvas, pad - ox, pad - oy, text, font, rgba, eff_track)
 
-    return canvas.resize((max(2, cw // S), max(2, ch // S)), Image.Resampling.LANCZOS), pad // S, tw // S, th // S
+    sp1x = canvas.resize((max(2, cw // S), max(2, ch // S)), Image.Resampling.LANCZOS)
+    return sp1x, pad // S, max(1, tw // S), max(1, th // S), baseline_from_top_1x
 
 
-def render_lockup_overlay(
-    lockup: dict,
-    t: float,
-    sans_font: str,
-    script_font: str,
+@dataclass
+class CompiledWord:
+    text: str
+    at: float
+    x: int              # top-left of ink in 980x1000 window
+    y: int
+    pad: int            # sprite margin around ink
+    ink_w: int
+    ink_h: int
+    sp_base: Image.Image
+    bloom: bool = False
+    is_script: bool = False
+
+
+@dataclass
+class CompiledLockup:
+    start: float
+    end: float
+    plate: str | None
+    fps_jitter: float
+    anim_dur: float
+    blur_bg_at: float | None
+    words: list[CompiledWord]
+    bbox: tuple[int, int, int, int]      # union sprite bbox clamped to 980x1000
+    shadow_strength: float               # 0.0 on offwhite_paper, 0.48 on dark/video
+    cache: dict[tuple[int, ...], tuple[Image.Image, int, int]] = field(default_factory=dict)
+
+
+def resolve_token_style(
+    style_name: str,
+    plate: str | None,
+    fonts: dict[str, str],
     accent_rgb: tuple[int, int, int],
-    anchor_y: int,
-) -> Image.Image:
-    """Compose a single Pinterest-style stacked lockup into a WIN_W x WIN_H RGBA frame with subtle soft shadow."""
+    w_dict: dict | None = None,
+) -> tuple[str, int, tuple[int, int, int], float, bool]:
+    st_low = style_name.lower()
+    on_light = plate == "offwhite_paper"
+
+    if st_low == "small":
+        fp, sz, tr, is_scr = fonts["sans_med"], 40, -0.8, False
+        col = INK_CONNECTOR_LIGHT if on_light else IVORY
+    elif st_low in ("sans", "medium"):
+        fp, sz, tr, is_scr = fonts["sans_semi"], 52, -1.3, False
+        col = INK_DARK if on_light else WHITE
+    elif st_low in ("bold", "heavy"):
+        fp, sz, tr, is_scr = fonts["sans_bold"], 96, -2.2, False
+        col = INK_DARK if on_light else WHITE
+    elif st_low == "hero":
+        fp, sz, tr, is_scr = fonts["sans_bold"], 112, -2.6, False
+        col = INK_DARK if on_light else WHITE
+    elif st_low == "red":
+        fp, sz, tr, is_scr = fonts["sans_bold"], 110, -2.4, False
+        col = CRIMSON
+    elif st_low == "gold":
+        fp, sz, tr, is_scr = fonts["sans_bold"], 110, -2.4, False
+        col = (184, 125, 20) if on_light else accent_rgb
+    elif st_low in ("gold_script", "script"):
+        fp, sz, tr, is_scr = fonts["script"], 108, 0.0, True
+        col = CRIMSON if on_light else accent_rgb
+    elif st_low == "red_script":
+        fp, sz, tr, is_scr = fonts["script"], 108, 0.0, True
+        col = CRIMSON
+    elif st_low in ("italic", "serif_italic"):
+        fp, sz, tr, is_scr = fonts["serif_it"], 82, 0.0, False
+        col = INK_DARK if on_light else IVORY
+    else:
+        fp, sz, tr, is_scr = fonts["sans_semi"], 54, -1.3, False
+        col = INK_DARK if on_light else WHITE
+
+    if w_dict:
+        if w_dict.get("size") is not None:
+            sz = int(w_dict["size"])
+        if w_dict.get("color"):
+            col = parse_hex_color(str(w_dict["color"]))
+        if w_dict.get("tracking") is not None:
+            tr = float(w_dict["tracking"])
+    return fp, sz, col, tr, is_scr
+
+
+def compile_kinetic_rows(
+    lockup: dict,
+    plate: str | None,
+    fonts: dict[str, str],
+    accent_rgb: tuple[int, int, int],
+    default_anchor_y: int,
+) -> list[CompiledWord]:
     st = float(lockup["start"])
-    layer = Image.new("RGBA", (WIN_W, WIN_H), (0, 0, 0, 0))
+    base_cx = WIN_W // 2 + int(lockup.get("offset_x", 0))
+    cy = int(lockup.get("anchor_y", 495 if plate else default_anchor_y))
+    word_gap = int(lockup.get("word_gap", 14))
+    row_gap = int(lockup.get("row_gap", -4))
+
+    rows_spec = lockup.get("rows")
+    if rows_spec is None:
+        # Auto-wrap flat "words" list into 1-3 balanced rows
+        flat_words = list(lockup.get("words", []))
+        max_w = int(lockup.get("max_width", 800))
+        rows_spec = []
+        cur_row: list[dict] = []
+        cur_w = 0
+        for item in flat_words:
+            wd = item if isinstance(item, dict) else {"w": str(item), "at": st}
+            txt = str(wd.get("w") or wd.get("text") or "").strip()
+            if not txt:
+                continue
+            fp, sz, _, tr, is_scr = resolve_token_style(str(wd.get("style", "sans")), plate, fonts, accent_rgb, wd)
+            font_2x = get_font(fp, sz * 2)
+            if is_scr:
+                bx = _DUMMY_DRAW.textbbox((0, 0), txt, font=font_2x)
+                iw = max(2, (bx[2] - bx[0]) // 2)
+            else:
+                tw2, _, _, _ = measure_tracked(txt, font_2x, tr * 2)
+                iw = max(2, tw2 // 2)
+            if cur_row and (cur_w + word_gap + iw > max_w):
+                rows_spec.append({"align": "center", "words": cur_row})
+                cur_row = [wd]
+                cur_w = iw
+            else:
+                cur_row.append(wd)
+                cur_w += (word_gap if cur_row[:-1] else 0) + iw
+        if cur_row:
+            rows_spec.append({"align": "center", "words": cur_row})
+
+    compiled_words: list[CompiledWord] = []
+    # First measure each row using its sprites so layout & baseline never shift
+    measured_rows: list[tuple[str, int, int, int, int, int, list[tuple[CompiledWord, int]]]] = []
+    max_row_width = 0
+
+    for r_spec in rows_spec:
+        if isinstance(r_spec, dict):
+            align = str(r_spec.get("align", "center")).lower()
+            dx = int(r_spec.get("dx", 0))
+            dy = int(r_spec.get("dy", 0))
+            w_list = list(r_spec.get("words", []))
+        else:
+            align, dx, dy = "center", 0, 0
+            w_list = list(r_spec)
+
+        r_items: list[tuple[CompiledWord, int]] = []
+        for wd in w_list:
+            txt = str(wd.get("w") or wd.get("text") or "").strip()
+            if not txt:
+                continue
+            fp, sz, col, tr, is_scr = resolve_token_style(str(wd.get("style", "sans")), plate, fonts, accent_rgb, wd)
+            sp, pad, iw, ih, base_top = build_base_word_sprite(txt, fp, sz, col, tr, is_script=is_scr)
+            if wd.get("pos"):
+                # Explicit [x, y] scatter coordinate inside 980x1000
+                px, py = int(wd["pos"][0]), int(wd["pos"][1])
+                compiled_words.append(
+                    CompiledWord(
+                        text=txt, at=float(wd.get("at", st)),
+                        x=px - iw // 2, y=py - ih // 2, pad=pad, ink_w=iw, ink_h=ih,
+                        sp_base=sp, bloom=bool(wd.get("bloom", False)), is_script=is_scr,
+                    )
+                )
+            else:
+                cw_obj = CompiledWord(
+                    text=txt, at=float(wd.get("at", st)),
+                    x=0, y=0, pad=pad, ink_w=iw, ink_h=ih,
+                    sp_base=sp, bloom=bool(wd.get("bloom", False)), is_script=is_scr,
+                )
+                r_items.append((cw_obj, base_top))
+
+        if not r_items:
+            continue
+        row_w = sum(it[0].ink_w for it in r_items) + word_gap * (len(r_items) - 1)
+        max_row_width = max(max_row_width, row_w)
+        row_base_top = max(it[1] for it in r_items)
+        row_below = max(it[0].ink_h - it[1] for it in r_items)
+        row_h = row_base_top + row_below
+        measured_rows.append((align, dx, dy, row_w, row_h, row_base_top, r_items))
+
+    # Place centered block vertically around cy, with left/center/right alignment relative to block width
+    if measured_rows:
+        block_w = max(max_row_width, int(lockup.get("block_width", max_row_width)))
+        block_x0 = base_cx - block_w // 2
+        tot_h = sum(mr[4] for mr in measured_rows) + row_gap * (len(measured_rows) - 1)
+        cur_y = cy - tot_h // 2
+
+        for align, dx, dy, row_w, row_h, row_base_top, r_items in measured_rows:
+            if align == "left":
+                rx = block_x0 + dx
+            elif align == "right":
+                rx = block_x0 + block_w - row_w + dx
+            else:
+                rx = base_cx - row_w // 2 + dx
+
+            cur_x = rx
+            for cw_obj, b_top in r_items:
+                cw_obj.x = cur_x
+                cw_obj.y = cur_y + (row_base_top - b_top) + dy
+                compiled_words.append(cw_obj)
+                cur_x += cw_obj.ink_w + word_gap
+            cur_y += row_h + row_gap
+
+    # Ensure scatter/non-script draw order cleanly puts non-bloom & sans before bloom/hero
+    compiled_words.sort(key=lambda w: (1 if (w.is_script or w.bloom) else 0))
+    return compiled_words
+
+
+def parse_legacy_el(val: str | dict | None, default_at: float) -> tuple[str, float] | None:
+    if val is None:
+        return None
+    if isinstance(val, dict):
+        txt = str(val.get("text", "")).strip()
+        return (txt, float(val.get("at", default_at))) if txt else None
+    txt = str(val).strip()
+    return (txt, default_at) if txt else None
+
+
+def compile_legacy_lockup(
+    lockup: dict,
+    plate: str | None,
+    fonts: dict[str, str],
+    accent_rgb: tuple[int, int, int],
+    default_anchor_y: int,
+) -> list[CompiledWord]:
+    """Compile simple / tier3 / bento_left / bento_script into exact CompiledWords cleanly."""
+    st = float(lockup["start"])
     layout = str(lockup.get("layout", "simple")).lower()
     base_cx = WIN_W // 2 + int(lockup.get("offset_x", 0))
-    cy = int(lockup.get("anchor_y", anchor_y))
-
-    def anim_u(at_t: float) -> float:
-        return clamp((t - at_t) / 0.08)
-
-    def place_sprite(
-        sprite_info: tuple[Image.Image, int, int, int] | None,
-        ink_x: int,
-        ink_y: int,
-    ) -> None:
-        if sprite_info is None:
-            return
-        sp, pad, _, _ = sprite_info
-        layer.alpha_composite(sp, (ink_x - pad, ink_y - pad))
+    cy = int(lockup.get("anchor_y", 495 if plate else default_anchor_y))
+    on_light = plate == "offwhite_paper"
+    sans_col = INK_DARK if on_light else WHITE
+    scr_col = CRIMSON if on_light else accent_rgb
+    words: list[CompiledWord] = []
 
     if layout == "simple":
         sans_sz = int(lockup.get("size", 52))
         track = float(lockup.get("tracking", -1.4))
         raw_lines = lockup.get("lines")
         if raw_lines is None:
-            txt = str(lockup.get("text", "")).strip()
-            raw_lines = [line for line in txt.splitlines() if line.strip()]
-        parsed = [p for p in (parse_el(x, st) for x in raw_lines) if p is not None]
+            raw_lines = [ln for ln in str(lockup.get("text", "")).splitlines() if ln.strip()]
+        parsed = [p for p in (parse_legacy_el(x, st) for x in raw_lines) if p is not None]
         if not parsed:
-            return layer
-        measured = []
-        full_font = ImageFont.truetype(sans_font, sans_sz * 2)
-        for text, at_t in parsed:
-            tw2, th2, _, _ = measure_tracked(text, full_font, track * 2)
-            measured.append((text, at_t, max(2, tw2 // 2), max(2, th2 // 2)))
+            return words
+        built = [(*build_base_word_sprite(txt, fonts["sans_semi"], sans_sz, sans_col, track, False), txt, at_t) for txt, at_t in parsed]
         line_gap = int(round(sans_sz * 0.22))
-        tot_h = sum(m[3] for m in measured) + line_gap * (len(measured) - 1)
+        tot_h = sum(b[3] for b in built) + line_gap * (len(built) - 1)
         cur_y = cy - tot_h // 2
-        for text, at_t, tw, th in measured:
-            sp = build_text_sprite(text, sans_font, sans_sz, WHITE, track, anim_u(at_t), is_script=False)
-            place_sprite(sp, base_cx - tw // 2, cur_y)
-            cur_y += th + line_gap
+        for sp, pad, iw, ih, _, txt, at_t in built:
+            words.append(CompiledWord(txt, at_t, base_cx - iw // 2, cur_y, pad, iw, ih, sp))
+            cur_y += ih + line_gap
 
     elif layout == "tier3":
         sans_sz = int(lockup.get("sans_size", 42))
         script_sz = int(lockup.get("hero_size", 116))
         track = float(lockup.get("tracking", -1.2))
-        top_el = parse_el(lockup.get("top"), st)
-        hero_el = parse_el(lockup.get("hero"), st)
-        bot_el = parse_el(lockup.get("bottom"), st)
-
-        f_sans = ImageFont.truetype(sans_font, sans_sz * 2)
-        f_scr = ImageFont.truetype(script_font, script_sz * 2)
-        blocks: list[tuple[str, str, float, int, int]] = []
-        if top_el:
-            tw2, th2, _, _ = measure_tracked(top_el[0], f_sans, track * 2)
-            blocks.append(("sans", top_el[0], top_el[1], max(2, tw2 // 2), max(2, th2 // 2)))
-        if hero_el:
-            bx = ImageDraw.Draw(Image.new("RGBA", (8, 8))).textbbox((0, 0), hero_el[0], font=f_scr)
-            blocks.append(("script", hero_el[0], hero_el[1], max(2, (bx[2] - bx[0]) // 2), max(2, (bx[3] - bx[1]) // 2)))
-        if bot_el:
-            tw2, th2, _, _ = measure_tracked(bot_el[0], f_sans, track * 2)
-            blocks.append(("sans", bot_el[0], bot_el[1], max(2, tw2 // 2), max(2, th2 // 2)))
-
-        # Tight editorial tuck where script ascenders/descenders kiss adjacent white lines
+        blocks = []
+        for kind, key in [("sans", "top"), ("script", "hero"), ("sans", "bottom")]:
+            el = parse_legacy_el(lockup.get(key), st)
+            if not el:
+                continue
+            is_s = kind == "script"
+            sp, pad, iw, ih, _ = build_base_word_sprite(
+                el[0], fonts["script"] if is_s else fonts["sans_semi"],
+                script_sz if is_s else sans_sz,
+                scr_col if is_s else sans_col,
+                0.0 if is_s else track, is_s,
+            )
+            blocks.append((is_s, el[0], el[1], sp, pad, iw, ih))
         gap = int(lockup.get("gap", -4))
-        tot_h = sum(b[4] for b in blocks) + gap * max(0, len(blocks) - 1)
+        tot_h = sum(b[6] for b in blocks) + gap * max(0, len(blocks) - 1)
         cur_y = cy - tot_h // 2
+        for pass_s in (False, True):
+            ry = cur_y
+            for is_s, txt, at_t, sp, pad, iw, ih in blocks:
+                if is_s == pass_s:
+                    words.append(CompiledWord(txt, at_t, base_cx - iw // 2, ry, pad, iw, ih, sp, is_script=is_s))
+                ry += ih + gap
 
-        # Draw sans lines first, hero gold script on top (matches Pinterest layering)
-        placed: list[tuple[str, str, float, int, int, int]] = []
-        for kind, text, at_t, tw, th in blocks:
-            placed.append((kind, text, at_t, tw, cur_y, th))
-            cur_y += th + gap
-
-        for pass_kind in ("sans", "script"):
-            for kind, text, at_t, tw, py, _ in placed:
-                if kind != pass_kind:
-                    continue
-                is_scr = kind == "script"
-                sp = build_text_sprite(
-                    text,
-                    script_font if is_scr else sans_font,
-                    script_sz if is_scr else sans_sz,
-                    accent_rgb if is_scr else WHITE,
-                    track,
-                    anim_u(at_t),
-                    is_script=is_scr,
-                )
-                place_sprite(sp, base_cx - tw // 2, py)
-
-    elif layout == "bento_left":
-        big_sz = int(lockup.get("left_size", 112))
+    elif layout in ("bento_left", "bento_script"):
+        is_scr_top = layout == "bento_script"
+        top_sz = int(lockup.get("top_size" if is_scr_top else "left_size", 108 if is_scr_top else 112))
         sm_sz = int(lockup.get("right_size", 38))
-        hero_sz = int(lockup.get("hero_size", 114))
+        bot_sz = int(lockup.get("hero_size", 114))
         track = float(lockup.get("tracking", -1.2))
-        left_el = parse_el(lockup.get("left"), st)
-        r_raw = lockup.get("right_lines", [])
-        r_els = [p for p in (parse_el(x, st) for x in r_raw) if p is not None]
-        hero_el = parse_el(lockup.get("bottom_hero") or lockup.get("hero"), st)
+        top_el = parse_legacy_el(lockup.get("top_hero" if is_scr_top else "left"), st)
+        r_els = [p for p in (parse_legacy_el(x, st) for x in lockup.get("right_lines", [])) if p is not None]
+        bot_el = parse_legacy_el(lockup.get("bottom_hero") or (None if is_scr_top else lockup.get("hero")), st)
 
-        f_big = ImageFont.truetype(sans_font, big_sz * 2)
-        f_sm = ImageFont.truetype(sans_font, sm_sz * 2)
-        f_scr = ImageFont.truetype(script_font, hero_sz * 2)
+        top_b = build_base_word_sprite(
+            top_el[0], fonts["script"] if is_scr_top else fonts["sans_semi"], top_sz,
+            scr_col if is_scr_top else sans_col, 0.0 if is_scr_top else track, is_scr_top
+        ) if top_el else None
+        r_b = [(*build_base_word_sprite(rt, fonts["sans_semi"], sm_sz, sans_col, track, False), rt, rat) for rt, rat in r_els]
+        bot_b = build_base_word_sprite(bot_el[0], fonts["script"], bot_sz, scr_col, 0.0, True) if bot_el else None
 
-        lw, lh = (0, 0)
-        if left_el:
-            lw2, lh2, _, _ = measure_tracked(left_el[0], f_big, track * 2)
-            lw, lh = max(2, lw2 // 2), max(2, lh2 // 2)
-        r_meas = []
-        for rt, rat in r_els:
-            rw2, rh2, _, _ = measure_tracked(rt, f_sm, track * 2)
-            r_meas.append((rt, rat, max(2, rw2 // 2), max(2, rh2 // 2)))
-        r_gap = 6
-        r_block_w = max((m[2] for m in r_meas), default=0)
-        r_block_h = sum(m[3] for m in r_meas) + r_gap * max(0, len(r_meas) - 1)
-        col_gap = 18
-        top_w = lw + (col_gap if (lw and r_block_w) else 0) + r_block_w
-        top_h = max(lh, r_block_h)
-
-        hw, hh = (0, 0)
-        if hero_el:
-            hbx = ImageDraw.Draw(Image.new("RGBA", (8, 8))).textbbox((0, 0), hero_el[0], font=f_scr)
-            hw, hh = max(2, (hbx[2] - hbx[0]) // 2), max(2, (hbx[3] - hbx[1]) // 2)
-
-        v_gap = int(lockup.get("gap", -8))
-        tot_h = top_h + (v_gap + hh if hh else 0)
-        top_y = cy - tot_h // 2
-        top_x0 = base_cx - top_w // 2
-
-        if left_el:
-            sp_l = build_text_sprite(left_el[0], sans_font, big_sz, WHITE, track, anim_u(left_el[1]), is_script=False)
-            place_sprite(sp_l, top_x0, top_y + (top_h - lh) // 2)
-        cur_ry = top_y + (top_h - r_block_h) // 2
-        for rt, rat, rw, rh in r_meas:
-            sp_r = build_text_sprite(rt, sans_font, sm_sz, WHITE, track, anim_u(rat), is_script=False)
-            place_sprite(sp_r, top_x0 + lw + col_gap, cur_ry)
-            cur_ry += rh + r_gap
-        if hero_el:
-            sp_h = build_text_sprite(hero_el[0], script_font, hero_sz, accent_rgb, 0.0, anim_u(hero_el[1]), is_script=True)
-            place_sprite(sp_h, base_cx - hw // 2, top_y + top_h + v_gap)
-
-    elif layout == "bento_script":
-        top_sz = int(lockup.get("top_size", 108))
-        sm_sz = int(lockup.get("right_size", 38))
-        bot_sz = int(lockup.get("hero_size", 112))
-        track = float(lockup.get("tracking", -1.2))
-        top_el = parse_el(lockup.get("top_hero"), st)
-        r_raw = lockup.get("right_lines", [])
-        r_els = [p for p in (parse_el(x, st) for x in r_raw) if p is not None]
-        bot_el = parse_el(lockup.get("bottom_hero"), st)
-
-        f_top = ImageFont.truetype(script_font, top_sz * 2)
-        f_sm = ImageFont.truetype(sans_font, sm_sz * 2)
-        f_bot = ImageFont.truetype(script_font, bot_sz * 2)
-        dummy_d = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
-
-        tw, th = (0, 0)
-        if top_el:
-            tbx = dummy_d.textbbox((0, 0), top_el[0], font=f_top)
-            tw, th = max(2, (tbx[2] - tbx[0]) // 2), max(2, (tbx[3] - tbx[1]) // 2)
-        r_meas = []
-        for rt, rat in r_els:
-            rw2, rh2, _, _ = measure_tracked(rt, f_sm, track * 2)
-            r_meas.append((rt, rat, max(2, rw2 // 2), max(2, rh2 // 2)))
-        r_gap = 6
-        r_block_w = max((m[2] for m in r_meas), default=0)
-        r_block_h = sum(m[3] for m in r_meas) + r_gap * max(0, len(r_meas) - 1)
-        col_gap = 12
-        top_w = tw + (col_gap if (tw and r_block_w) else 0) + r_block_w
-        top_h = max(th, r_block_h)
-
-        bw, bh = (0, 0)
-        if bot_el:
-            bbx = dummy_d.textbbox((0, 0), bot_el[0], font=f_bot)
-            bw, bh = max(2, (bbx[2] - bbx[0]) // 2), max(2, (bbx[3] - bbx[1]) // 2)
-
-        v_gap = int(lockup.get("gap", -14))
+        lw, lh = (top_b[2], top_b[3]) if top_b else (0, 0)
+        r_gap, col_gap = 6, (12 if is_scr_top else 18)
+        r_w = max((m[2] for m in r_b), default=0)
+        r_h = sum(m[3] for m in r_b) + r_gap * max(0, len(r_b) - 1)
+        top_w = lw + (col_gap if (lw and r_w) else 0) + r_w
+        top_h = max(lh, r_h)
+        bh = bot_b[3] if bot_b else 0
+        v_gap = int(lockup.get("gap", -14 if is_scr_top else -8))
         tot_h = top_h + (v_gap + bh if bh else 0)
         top_y = cy - tot_h // 2
         top_x0 = base_cx - top_w // 2
 
-        # Small white right-hand stack first, gold scripts on top
-        cur_ry = top_y + (top_h - r_block_h) // 2 + 6
-        for rt, rat, rw, rh in r_meas:
-            sp_r = build_text_sprite(rt, sans_font, sm_sz, WHITE, track, anim_u(rat), is_script=False)
-            place_sprite(sp_r, top_x0 + tw + col_gap, cur_ry)
-            cur_ry += rh + r_gap
-        if top_el:
-            sp_t = build_text_sprite(top_el[0], script_font, top_sz, accent_rgb, 0.0, anim_u(top_el[1]), is_script=True)
-            place_sprite(sp_t, top_x0, top_y + (top_h - th) // 2)
-        if bot_el:
-            sp_b = build_text_sprite(bot_el[0], script_font, bot_sz, accent_rgb, 0.0, anim_u(bot_el[1]), is_script=True)
-            place_sprite(sp_b, base_cx - bw // 2, top_y + top_h + v_gap)
+        cur_ry = top_y + (top_h - r_h) // 2 + (6 if is_scr_top else 0)
+        for sp, pad, iw, ih, _, rt, rat in r_b:
+            words.append(CompiledWord(rt, rat, top_x0 + lw + col_gap, cur_ry, pad, iw, ih, sp))
+            cur_ry += ih + r_gap
+        if top_b and top_el:
+            sp, pad, iw, ih, _ = top_b
+            words.append(CompiledWord(top_el[0], top_el[1], top_x0, top_y + (top_h - lh) // 2, pad, iw, ih, sp, is_script=is_scr_top))
+        if bot_b and bot_el:
+            sp, pad, iw, ih, _ = bot_b
+            words.append(CompiledWord(bot_el[0], bot_el[1], base_cx - iw // 2, top_y + top_h + v_gap, pad, iw, ih, sp, is_script=True))
 
-    # Subtle soft drop shadow (alpha=135, blur=7, offset=(0, 3)) — never hard black outline or box
-    alpha_ch = layer.getchannel("A")
-    shadow_alpha = alpha_ch.point(lambda p: int(p * 0.52)).filter(ImageFilter.GaussianBlur(radius=7))
-    shadow = Image.new("RGBA", (WIN_W, WIN_H), (0, 0, 0, 0))
-    shadow_fill = Image.new("RGBA", (WIN_W, WIN_H), (0, 0, 0, 255))
-    shadow_fill.putalpha(shadow_alpha)
-    shadow.alpha_composite(shadow_fill, (0, 3))
-    shadow.alpha_composite(layer)
-    return shadow
+    return words
 
 
-def build_aroll_vignette(strength: float = 0.28) -> Image.Image:
-    vig = Image.new("RGBA", (WIN_W, WIN_H), (0, 0, 0, 0))
-    px = vig.load()
-    cx, cy = WIN_W / 2.0, WIN_H * 0.45
-    for y in range(WIN_H):
-        dy = (y - cy) / (WIN_H * 0.56)
-        for x in range(WIN_W):
-            dx = (x - cx) / (WIN_W * 0.55)
-            r = math.sqrt(dx * dx + dy * dy)
-            edge = clamp((r - 0.64) / 0.58)
-            a = min(145, int(round((edge ** 1.8) * 140.0 * strength)))
-            px[x, y] = (4, 5, 8, a)
-    return vig
+def compile_all_lockups(
+    lockups_raw: list[dict],
+    fonts: dict[str, str],
+    accent_rgb: tuple[int, int, int],
+    default_anchor_y: int,
+) -> list[CompiledLockup]:
+    compiled: list[CompiledLockup] = []
+    for lk in lockups_raw:
+        layout = str(lk.get("layout", "simple")).lower()
+        plate = lk.get("plate")
+        if layout == "paper_plate" and not plate:
+            plate = "offwhite_paper"
+        fps_jitter = float(lk.get("fps_jitter", 10.0))
+        anim_dur = float(lk.get("anim_dur", 0.12 if layout in ("kinetic_stack", "paper_plate") else 0.09))
+        blur_bg_at = float(lk["blur_bg_at"]) if lk.get("blur_bg_at") is not None else None
 
+        if layout in ("kinetic_stack", "paper_plate"):
+            words = compile_kinetic_rows(lk, plate, fonts, accent_rgb, default_anchor_y)
+        else:
+            words = compile_legacy_lockup(lk, plate, fonts, accent_rgb, default_anchor_y)
 
-def build_rounded_window_mask() -> Image.Image:
-    scale = 2
-    m = Image.new("L", (WIN_W * scale, WIN_H * scale), 0)
-    d = ImageDraw.Draw(m)
-    d.rounded_rectangle(
-        (0, 0, WIN_W * scale - 1, WIN_H * scale - 1),
-        radius=WIN_RADIUS * scale,
-        fill=255,
-    )
-    return m.resize((WIN_W, WIN_H), Image.Resampling.LANCZOS)
+        if words:
+            bx0 = max(0, min(w.x - w.pad - 18 for w in words))
+            by0 = max(0, min(w.y - w.pad - 18 for w in words))
+            bx1 = min(WIN_W, max(w.x + w.sp_base.width - w.pad + 18 for w in words))
+            by1 = min(WIN_H, max(w.y + w.sp_base.height - w.pad + 22 for w in words))
+        else:
+            bx0, by0, bx1, by1 = 0, 0, 2, 2
 
-
-def build_sub_breaths_filter(sub_breaths: list[float], no_subs: bool) -> str:
-    if no_subs or not sub_breaths:
-        return "[0:a]aresample=48000,aformat=channel_layouts=stereo[a_out]"
-    filters = []
-    mix_labels = ["[0:a]"]
-    for idx, t0 in enumerate(sub_breaths):
-        ms = max(0, int(round(float(t0) * 1000)))
-        filters.append(
-            f"sine=frequency=52:duration=0.45:sample_rate=48000,"
-            f"aformat=channel_layouts=stereo,"
-            f"afade=t=in:st=0:d=0.06,afade=t=out:st=0.20:d=0.25,"
-            f"volume=-19.0dB,adelay={ms}|{ms}[sub_{idx}]"
+        sh_strength = 0.0 if plate == "offwhite_paper" else (0.34 if plate == "dark_paper" else 0.48)
+        compiled.append(
+            CompiledLockup(
+                start=float(lk["start"]),
+                end=float(lk["end"]),
+                plate=plate,
+                fps_jitter=fps_jitter,
+                anim_dur=max(0.03, anim_dur),
+                blur_bg_at=blur_bg_at,
+                words=words,
+                bbox=(bx0, by0, max(bx0 + 2, bx1), max(by0 + 2, by1)),
+                shadow_strength=sh_strength,
+            )
         )
-        mix_labels.append(f"[sub_{idx}]")
-    filters.append(
-        f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0,"
-        f"alimiter=limit=0.82,volume=-0.4dB,aresample=48000,aformat=channel_layouts=stereo[a_out]"
-    )
-    return ";\n".join(filters)
+    return compiled
+
+
+# ---------------------------------------------------------------------------
+# Fast Cached Per-Frame Overlay Renderer (Optical Blur-Deblur + Tight Shadow)
+# ---------------------------------------------------------------------------
+
+def render_word_entering(w: CompiledWord, u: float) -> tuple[Image.Image, int, int]:
+    """Liquid-sharp optical blur-deblur (8px -> 0px) + opacity + subtle 3px vertical settle."""
+    e = ease_out_cubic(u)
+    alpha_u = clamp(u * 1.15)
+    blur_r = (1.0 - e) * 8.0
+    dy = int(round((1.0 - e) * 3.0))
+
+    sp = w.sp_base
+    if alpha_u < 0.99:
+        r, g, b, a = sp.split()
+        a = a.point(lambda p, f=alpha_u: int(p * f))
+        sp = Image.merge("RGBA", (r, g, b, a))
+
+    extra = 0
+    if blur_r > 0.35:
+        extra = min(20, int(math.ceil(blur_r * 2.2)))
+        expanded = Image.new("RGBA", (sp.width + extra * 2, sp.height + extra * 2), (0, 0, 0, 0))
+        expanded.paste(sp, (extra, extra))
+        sp = expanded.filter(ImageFilter.GaussianBlur(radius=blur_r))
+
+    return sp, (w.x - w.pad - extra), (w.y - w.pad + dy - extra)
+
+
+def render_word_blurred_bg(w: CompiledWord, blur_u: float) -> tuple[Image.Image, int, int]:
+    """Soft depth-blur decay (alpha 100% -> 22%, blur 0px -> 9px) when bloom hero activates."""
+    e = ease_out_cubic(blur_u)
+    alpha_u = 1.0 - 0.78 * e
+    blur_r = 9.0 * e
+    sp = w.sp_base
+    r, g, b, a = sp.split()
+    a = a.point(lambda p, f=alpha_u: int(p * f))
+    sp = Image.merge("RGBA", (r, g, b, a))
+    extra = min(20, int(math.ceil(blur_r * 2.2)))
+    if extra > 0:
+        expanded = Image.new("RGBA", (sp.width + extra * 2, sp.height + extra * 2), (0, 0, 0, 0))
+        expanded.paste(sp, (extra, extra))
+        sp = expanded.filter(ImageFilter.GaussianBlur(radius=blur_r))
+    return sp, (w.x - w.pad - extra), (w.y - w.pad - extra)
+
+
+def render_compiled_lockup(lk: CompiledLockup, t: float) -> tuple[Image.Image, int, int] | None:
+    if not lk.words:
+        return None
+    bx0, by0, bx1, by1 = lk.bbox
+    bw, bh = bx1 - bx0, by1 - by0
+    any_animating = False
+    state_key: list[int] = []
+
+    blur_active = lk.blur_bg_at is not None and t >= lk.blur_bg_at
+    blur_u = clamp((t - lk.blur_bg_at) / 0.14) if blur_active else 0.0
+    if blur_active and blur_u < 1.0:
+        any_animating = True
+
+    for w in lk.words:
+        if t < w.at:
+            state_key.append(0)
+        else:
+            u = (t - w.at) / lk.anim_dur
+            if u < 1.0:
+                any_animating = True
+                state_key.append(1)
+            elif blur_active and not w.bloom:
+                state_key.append(3)
+            else:
+                state_key.append(2)
+
+    key_tuple = tuple(state_key)
+    if not any_animating and key_tuple in lk.cache:
+        return lk.cache[key_tuple]
+
+    tight = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    any_drawn = False
+    for w, st_code in zip(lk.words, state_key):
+        if st_code == 0:
+            continue
+        any_drawn = True
+        if st_code == 1:
+            sp, sx, sy = render_word_entering(w, (t - w.at) / lk.anim_dur)
+        elif st_code == 3:
+            sp, sx, sy = render_word_blurred_bg(w, blur_u)
+        else:
+            sp, sx, sy = w.sp_base, (w.x - w.pad), (w.y - w.pad)
+        tight.alpha_composite(sp, (sx - bx0, sy - by0))
+
+    if not any_drawn:
+        return None
+
+    if lk.shadow_strength > 0.01:
+        a_ch = tight.getchannel("A")
+        sh_a = a_ch.point(lambda p, s=lk.shadow_strength: int(p * s)).filter(ImageFilter.GaussianBlur(radius=8))
+        sh_layer = Image.new("RGBA", (bw, bh), (0, 0, 0, 255))
+        sh_layer.putalpha(sh_a)
+        combined = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        combined.alpha_composite(sh_layer, (0, 3))
+        combined.alpha_composite(tight)
+        res = (combined, bx0, by0)
+    else:
+        res = (tight, bx0, by0)
+
+    if not any_animating:
+        lk.cache[key_tuple] = res
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Audio Filter Builder (52 Hz Sub-Breaths + Optional Transition Whooshes)
+# ---------------------------------------------------------------------------
+
+def build_audio_filter(
+    sub_breaths: list[float],
+    whooshes: list[dict],
+    no_subs: bool,
+) -> tuple[list[str], str]:
+    extra_inputs: list[str] = []
+    # 0: base_mp4, 1: rawvideo_pipe (980x1000)
+    next_idx = 2
+    filters: list[str] = []
+    mix_labels = ["[0:a]"]
+
+    if not no_subs and sub_breaths:
+        for idx, t0 in enumerate(sub_breaths):
+            ms = max(0, int(round(float(t0) * 1000)))
+            filters.append(
+                f"sine=frequency=52:duration=0.45:sample_rate=48000,"
+                f"aformat=channel_layouts=stereo,"
+                f"afade=t=in:st=0:d=0.06,afade=t=out:st=0.20:d=0.25,"
+                f"volume=-18.5dB,adelay={ms}|{ms}[sub_{idx}]"
+            )
+            mix_labels.append(f"[sub_{idx}]")
+
+    valid_w = [w for w in whooshes if Path(str(w.get("path", DEFAULT_WOOSH))).exists()]
+    if valid_w:
+        # Group by file path so each whoosh file is only opened once
+        by_path: dict[str, list[dict]] = {}
+        for w in valid_w:
+            p = str(w.get("path", DEFAULT_WOOSH))
+            by_path.setdefault(p, []).append(w)
+        w_cnt = 0
+        for p, items in by_path.items():
+            extra_inputs.extend(["-i", p])
+            in_i = next_idx
+            next_idx += 1
+            if len(items) > 1:
+                splits = "".join(f"[ws_{w_cnt + k}]" for k in range(len(items)))
+                filters.append(f"[{in_i}:a]asplit={len(items)}{splits}")
+            for k, item in enumerate(items):
+                lbl_in = f"[ws_{w_cnt + k}]" if len(items) > 1 else f"[{in_i}:a]"
+                ms = max(0, int(round(float(item["at"]) * 1000)))
+                db = float(item.get("db", -12.0))
+                filters.append(
+                    f"{lbl_in}atrim=start=0:end=0.32,asetpts=PTS-STARTPTS,"
+                    f"aresample=48000,aformat=channel_layouts=stereo,"
+                    f"highpass=f=180,afade=t=in:st=0:d=0.02,afade=t=out:st=0.22:d=0.10,"
+                    f"volume={db:.1f}dB,adelay={ms}|{ms}[sfx_w_{w_cnt + k}]"
+                )
+                mix_labels.append(f"[sfx_w_{w_cnt + k}]")
+            w_cnt += len(items)
+
+    if len(mix_labels) == 1:
+        filters.append("[0:a]aresample=48000,aformat=channel_layouts=stereo[a_out]")
+    else:
+        filters.append(
+            f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0,"
+            f"alimiter=limit=0.82,volume=-0.4dB,aresample=48000,aformat=channel_layouts=stereo[a_out]"
+        )
+    return extra_inputs, ";\n".join(filters)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Render Pinterest-style mixed-font text stacking onto a clean base podcast Short."
+        description="Render fast word-synced kinetic typography & tactile analog textures onto a podcast Short."
     )
     parser.add_argument("--input", required=True, help="Clean captionless base MP4 from render_podcast_clip.py.")
-    parser.add_argument("--stacks-json", required=True, help="JSON spec of stacked lockups & sub_breaths.")
+    parser.add_argument("--stacks-json", required=True, help="JSON spec of kinetic lockups, broll_windows & audio.")
     parser.add_argument("--output", required=True, help="Final output MP4 path.")
-    parser.add_argument("--sans-font", default=DEFAULT_SANS, help="Primary geometric sans TTF path.")
+    parser.add_argument("--broll-json", default=None, help="Optional B-roll JSON to auto-wrap in analog grit textures.")
+    parser.add_argument("--sans-font", default=DEFAULT_SANS_SEMI, help="Primary geometric sans TTF path.")
     parser.add_argument("--script-font", default=DEFAULT_SCRIPT, help="Accent brush-script TTF path.")
-    parser.add_argument("--accent-color", default="#F5B82E", help="Accent hex color. Default: #F5B82E.")
-    parser.add_argument("--anchor-y", type=int, default=690, help="Vertical center inside 980x1000 window.")
+    parser.add_argument("--accent-color", default="#F5B82E", help="Default warm gold hex color. Default: #F5B82E.")
+    parser.add_argument("--anchor-y", type=int, default=675, help="Vertical center inside 980x1000 window.")
     parser.add_argument("--no-grade", action="store_true", help="Disable subtle film grade & edge vignette.")
+    parser.add_argument("--no-texture", action="store_true", help="Disable 35mm film grain/dust on A-roll.")
     parser.add_argument("--no-sub-breaths", action="store_true", help="Disable optional 52 Hz sub-breaths.")
+    parser.add_argument("--watermark", default=None, help="Optional watermark PNG composited above paper plates.")
+    parser.add_argument(
+        "--watermark-pos",
+        choices=["top_right", "top_center", "upper_center", "bottom_right"],
+        default="top_center",
+    )
+    parser.add_argument("--watermark-width", type=int, default=235)
+    parser.add_argument("--watermark-opacity", type=float, default=0.96)
     args = parser.parse_args()
 
     base_mp4 = Path(args.input).expanduser().resolve()
@@ -452,51 +895,109 @@ def main() -> None:
 
     raw_spec = json.loads(spec_path.read_text(encoding="utf-8-sig"))
     if isinstance(raw_spec, list):
-        lockups = raw_spec
+        lockups_raw = raw_spec
         sub_breaths: list[float] = []
+        whooshes: list[dict] = []
+        broll_windows: list[dict] = []
     else:
-        lockups = list(raw_spec.get("lockups", []))
+        lockups_raw = list(raw_spec.get("lockups", []))
         sub_breaths = [float(x) for x in raw_spec.get("sub_breaths", [])]
+        whooshes = list(raw_spec.get("whooshes", []))
+        broll_windows = list(raw_spec.get("broll_windows", []))
 
-    sans_font = resolve_font(args.sans_font, FALLBACK_SANS)
-    script_font = resolve_font(args.script_font, FALLBACK_SCRIPT)
+    if args.broll_json and not broll_windows:
+        bp = Path(args.broll_json).expanduser().resolve()
+        if bp.exists():
+            for br in json.loads(bp.read_text(encoding="utf-8-sig")):
+                broll_windows.append({
+                    "start": float(br["start"]),
+                    "end": float(br["end"]),
+                    "texture": "paper_grit",
+                    "fps_jitter": 10,
+                    "opacity": 0.18,
+                    "hold_fps": 15,
+                    "dust": True,
+                })
+
+    fonts = {
+        "sans_med": resolve_font(DEFAULT_SANS_MED, FALLBACK_SANS),
+        "sans_semi": resolve_font(args.sans_font, FALLBACK_SANS),
+        "sans_bold": resolve_font(DEFAULT_SANS_BOLD, FALLBACK_SANS),
+        "script": resolve_font(args.script_font, FALLBACK_SCRIPT),
+        "serif_it": resolve_font(DEFAULT_SERIF_IT, FALLBACK_SERIF_IT),
+    }
     accent_rgb = parse_hex_color(args.accent_color)
     out_mp4 = Path(args.output).expanduser().resolve()
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
 
-    aroll_vig = build_aroll_vignette()
-    win_mask = build_rounded_window_mask()
+    textures = TexturePool(TEX_DIR)
+    compiled_lockups = compile_all_lockups(lockups_raw, fonts, accent_rgb, args.anchor_y)
+
+    # Probe duration for 1-frame mask & shortest alignment
+    dur_str = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(base_mp4)],
+        text=True,
+    ).strip()
+    total_dur = float(dur_str)
 
     with tempfile.TemporaryDirectory(prefix="text_stack_") as tmp:
         tmp_dir = Path(tmp)
-        audio_fc = build_sub_breaths_filter(sub_breaths, args.no_sub_breaths)
-        fc_file = tmp_dir / "audio.txt"
-        fc_file.write_text(audio_fc, encoding="utf-8")
+        audio_extra_in, audio_fc = build_audio_filter(sub_breaths, whooshes, args.no_sub_breaths)
 
+        # Overlay 980x1000 Python window onto 1080x1920 base_mp4 with rounded mask in C
+        mask_expr = build_rounded_rect_mask_expr(WIN_W, WIN_H, WIN_RADIUS)
+        v_filters = [
+            f"color=c=black:s={WIN_W}x{WIN_H}:r={FPS:.4f}:d=0.04,"
+            f"format=gray,geq=lum='{mask_expr}',"
+            f"loop=loop=-1:size=1:start=0,trim=duration={total_dur + 0.1:.3f}[win_mask]",
+            f"[1:v]format=rgba[py_rgba]",
+            f"[py_rgba][win_mask]alphamerge,fps={FPS:.4f}[win_rounded]",
+            f"[0:v][win_rounded]overlay={WIN_X}:{WIN_Y}:shortest=1[v_main]",
+        ]
+        wm_extra_in: list[str] = []
+        v_out_label = "[v_main]"
+        if args.watermark:
+            wm_path = Path(args.watermark).expanduser().resolve()
+            if wm_path.exists():
+                wm_idx = 2 + len(audio_extra_in) // 2
+                wm_extra_in = ["-i", str(wm_path)]
+                wm_w = max(80, min(600, int(args.watermark_width)))
+                wm_h = max(40, int(round(wm_w * 0.45)))
+                wx, wy = watermark_xy_expr(args.watermark_pos, wm_w, wm_h)
+                v_filters.append(
+                    f"[{wm_idx}:v]scale={wm_w}:-1:flags=lanczos,format=rgba,"
+                    f"colorchannelmixer=aa={args.watermark_opacity:.2f},"
+                    f"loop=loop=-1:size=1:start=0,fps={FPS:.4f},trim=duration={total_dur:.3f}[wm_loop]"
+                )
+                v_filters.append(f"[v_main][wm_loop]overlay={wx}:{wy}:shortest=1[v_final]")
+                v_out_label = "[v_final]"
+
+        full_fc = ";\n".join(v_filters) + ";\n" + audio_fc
+        fc_file = tmp_dir / "filtergraph.txt"
+        fc_file.write_text(full_fc, encoding="utf-8")
+
+        # Window-only decode (980x1000): 2.12x faster pipe vs full 1080x1920!
         if args.no_grade:
-            dec_cmd = [
-                "ffmpeg", "-v", "error", "-i", str(base_mp4),
-                "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
-            ]
+            dec_fc = f"[0:v]crop={WIN_W}:{WIN_H}:{WIN_X}:{WIN_Y},format=rgb24[v_dec]"
         else:
             dec_fc = (
                 f"[0:v]crop={WIN_W}:{WIN_H}:{WIN_X}:{WIN_Y},"
                 f"eq=saturation=0.80:contrast=1.06:brightness=-0.015:gamma=0.97,"
-                f"noise=alls=2:allf=t[graded];"
-                f"[0:v][graded]overlay={WIN_X}:{WIN_Y},format=rgb24[v_dec]"
+                f"format=rgb24[v_dec]"
             )
-            dec_cmd = [
-                "ffmpeg", "-v", "error", "-i", str(base_mp4),
-                "-filter_complex", dec_fc, "-map", "[v_dec]",
-                "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
-            ]
-
+        dec_cmd = [
+            "ffmpeg", "-v", "error", "-i", str(base_mp4),
+            "-filter_complex", dec_fc, "-map", "[v_dec]",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        ]
         enc_cmd = [
             "ffmpeg", "-y", "-v", "error",
             "-i", str(base_mp4),
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", f"{FPS:.4f}", "-i", "-",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIN_W}x{WIN_H}", "-r", f"{FPS:.4f}", "-i", "-",
+            *audio_extra_in,
+            *wm_extra_in,
             "-/filter_complex", str(fc_file),
-            "-map", "1:v", "-map", "[a_out]",
+            "-map", v_out_label, "-map", "[a_out]",
             "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
             "-movflags", "+faststart", "-shortest", str(out_mp4),
@@ -504,8 +1005,10 @@ def main() -> None:
 
         dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE)
         enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)
-        frame_bytes = W * H * 3
+        frame_bytes = WIN_W * WIN_H * 3
         frame_idx = 0
+        hold_cache: dict[int, tuple[int, Image.Image]] = {}
+
         try:
             assert dec.stdout is not None and enc.stdin is not None
             while True:
@@ -513,21 +1016,50 @@ def main() -> None:
                 if len(buf) < frame_bytes:
                     break
                 t = frame_idx / FPS
-                canvas = Image.frombytes("RGB", (W, H), buf).convert("RGBA")
-                win_img = canvas.crop((WIN_X, WIN_Y, WIN_X + WIN_W, WIN_Y + WIN_H))
-                if not args.no_grade:
-                    win_img.alpha_composite(aroll_vig)
+                raw_win = Image.frombytes("RGB", (WIN_W, WIN_H), buf)
 
-                for lk in lockups:
-                    if float(lk["start"]) <= t < float(lk["end"]):
-                        ov = render_lockup_overlay(
-                            lk, t, sans_font, script_font, accent_rgb, args.anchor_y
-                        )
-                        win_img.alpha_composite(ov)
+                active_lk: CompiledLockup | None = None
+                for lk in compiled_lockups:
+                    if lk.start <= t < lk.end:
+                        active_lk = lk
                         break
 
-                canvas.paste(win_img, (WIN_X, WIN_Y), win_mask)
-                enc.stdin.write(canvas.convert("RGB").tobytes())
+                if active_lk is not None and active_lk.plate in ("offwhite_paper", "dark_paper"):
+                    win_out = textures.render_paper_frame(active_lk.plate, t, active_lk.fps_jitter)
+                else:
+                    active_bw_idx = None
+                    active_bw = None
+                    for bi, bw in enumerate(broll_windows):
+                        if float(bw["start"]) <= t < float(bw["end"]):
+                            active_bw_idx = bi
+                            active_bw = bw
+                            break
+
+                    if active_bw is not None:
+                        h_fps = active_bw.get("hold_fps")
+                        if h_fps and float(h_fps) > 0:
+                            bucket = int((t - float(active_bw["start"])) * float(h_fps))
+                            cached_b = hold_cache.get(active_bw_idx)
+                            if cached_b is not None and cached_b[0] == bucket:
+                                src_win = cached_b[1]
+                            else:
+                                src_win = raw_win
+                                hold_cache[active_bw_idx] = (bucket, raw_win)
+                        else:
+                            src_win = raw_win
+                        win_out = textures.apply_broll_analog(src_win, t, active_bw)
+                    elif args.no_texture:
+                        win_out = raw_win
+                    else:
+                        win_out = textures.apply_aroll_analog(raw_win, t, use_vig=(not args.no_grade))
+
+                if active_lk is not None:
+                    ov = render_compiled_lockup(active_lk, t)
+                    if ov is not None:
+                        ov_rgba, ox, oy = ov
+                        win_out.paste(ov_rgba, (ox, oy), ov_rgba)
+
+                enc.stdin.write(win_out.tobytes())
                 frame_idx += 1
         finally:
             if dec.stdout:
@@ -540,7 +1072,7 @@ def main() -> None:
         if dec.returncode != 0 or enc.returncode != 0:
             sys.exit(f"Pipeline failed: dec={dec.returncode}, enc={enc.returncode}")
 
-    print(f"Rendered text-stack clip ({frame_idx} frames): {out_mp4}")
+    print(f"Rendered kinetic text-stack clip ({frame_idx} frames): {out_mp4}")
 
 
 if __name__ == "__main__":
