@@ -1,0 +1,1086 @@
+#!/usr/bin/env python3
+"""Render a 1080x1920 vertical podcast clip with B-roll, hard-edit motion & invert captions."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+from pathlib import Path
+
+DEFAULT_AVATAR = (
+    r"C:\Users\jayro\AppData\Local\CapCut\User Data\Presets\Combination\Resources"
+    r"\c000e74334afaf146e9c9ca5656e666d.jpg"
+)
+DEFAULT_BADGE = (
+    r"C:\Users\jayro\AppData\Local\CapCut\User Data\Presets\Combination\Resources"
+    r"\ab984babbeffb9ebe0e608d461f6734a.jpg"
+)
+DEFAULT_FONT = (
+    r"C:\Users\jayro\AppData\Local\CapCut\User Data\Cache\effect\7291877133331206658"
+    r"\db445fa3da0c1ede16100ae398ee64c2\TikTok-Display-Medium.ttf"
+)
+USER_FONTS_DIR = r"C:\Users\jayro\AppData\Local\Microsoft\Windows\Fonts"
+FALLBACK_FONTS = [
+    r"C:\Windows\Fonts\segoeuib.ttf",
+    r"C:\Windows\Fonts\arialbd.ttf",
+]
+
+CANVAS_W = 1080
+CANVAS_H = 1920
+FPS = 30000 / 1001  # 29.97 fps matching CapCut 1204/1202
+WIN_X = 50
+WIN_Y = 585
+WIN_W = 980
+WIN_H = 1000
+WIN_RADIUS = 52
+
+
+def require_bin(name: str) -> str:
+    """Return full binary path or exit."""
+    path = shutil.which(name)
+    if not path:
+        sys.exit(f"Error: required tool '{name}' was not found on PATH.")
+    return path
+
+
+def parse_time(val: str | float | int) -> float:
+    """Parse seconds or HH:MM:SS(.ms) into float seconds."""
+    if isinstance(val, (int, float)):
+        return float(val)
+    text = str(val).strip()
+    if ":" not in text:
+        return float(text)
+    parts = [float(p) for p in text.split(":")]
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    if len(parts) == 3:
+        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    raise ValueError(f"Unsupported timestamp format: {val}")
+
+
+def escape_ff_path(path: Path) -> str:
+    """Escape a path for FFmpeg filter options on Windows."""
+    s = str(path.resolve()).replace("\\", "/")
+    s = s.replace(":", r"\:")
+    s = s.replace("'", r"\'")
+    return s
+
+
+def resolve_font(font_arg: str) -> Path:
+    """Return requested font or a verified Windows fallback."""
+    candidates = [Path(font_arg)] + [Path(f) for f in FALLBACK_FONTS]
+    for c in candidates:
+        if c.exists():
+            return c
+    sys.exit("Error: no usable TTF font found.")
+
+
+def stage_subtitle_fonts(
+    tmp_dir: Path,
+    brand_font: Path,
+    extra_dir: Path | None,
+) -> Path:
+    """Copy brand and user Poppins fonts into one staging dir so libass finds all faces."""
+    stage = tmp_dir / "fonts"
+    stage.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(brand_font, stage / brand_font.name)
+    if extra_dir and extra_dir.exists():
+        for ttf in extra_dir.glob("*.ttf"):
+            dest = stage / ttf.name
+            if not dest.exists():
+                shutil.copy2(ttf, dest)
+    return stage
+
+
+def format_hook(raw_hook: str) -> str:
+    """Format hook into at most 2 crisp lines."""
+    normalized = raw_hook.replace("\\n", "\n").strip()
+    if "\n" in normalized:
+        lines = [ln.strip() for ln in normalized.splitlines() if ln.strip()][:2]
+        return "\n".join(lines)
+    wrapped = textwrap.wrap(normalized, width=32)
+    if len(wrapped) <= 2:
+        return "\n".join(wrapped)
+    return "\n".join([wrapped[0], " ".join(wrapped[1:])])
+
+
+def build_rounded_rect_mask_expr(w: int, h: int, r: int) -> str:
+    """Return an FFmpeg geq luma expression for an anti-aliased rounded rectangle."""
+    cx_left = r
+    cx_right = w - r - 1
+    cy_top = r
+    cy_bot = h - r - 1
+    dx = f"max(max({cx_left}-X,0),max(X-{cx_right},0))"
+    dy = f"max(max({cy_top}-Y,0),max(Y-{cy_bot},0))"
+    dist = f"hypot({dx},{dy})"
+    return f"clip(round((({r}+0.5)-{dist})*255),0,255)"
+
+
+def build_circle_mask_expr(size: int) -> str:
+    """Return an FFmpeg geq luma expression for an anti-aliased circle."""
+    c = (size - 1) / 2.0
+    r = size / 2.0 - 1.5
+    dist = f"hypot(X-{c},Y-{c})"
+    return f"clip(round((({r}+0.5)-{dist})*255),0,255)"
+
+
+def fade_alpha_expr(start: float, end: float, fade: float = 0.14) -> str:
+    """Return FFmpeg alpha expression keeping text legible whenever the card box is shown."""
+    return (
+        f"if(lt(t,{start:.3f}),0,"
+        f"if(lt(t,{start + fade:.3f}),0.45+0.55*(t-{start:.3f})/{fade:.3f},"
+        f"if(lt(t,{end - fade:.3f}),1,"
+        f"if(lt(t,{end:.3f}),0.45+0.55*({end:.3f}-t)/{fade:.3f},0))))"
+    )
+
+
+def has_audio_stream(ffprobe_bin: str, media_path: Path) -> bool:
+    """Check if a media file contains an audio stream."""
+    cmd = [
+        ffprobe_bin,
+        "-v",
+        "error",
+        "-select_streams",
+        "a",
+        "-show_entries",
+        "stream=index",
+        "-of",
+        "json",
+        str(media_path),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    data = json.loads(res.stdout)
+    return len(data.get("streams", [])) > 0
+
+
+def load_json_arg(path_str: str | None, expected_type: type = list):
+    """Load a JSON file if provided and validate its root type."""
+    if not path_str:
+        return [] if expected_type is list else {}
+    p = Path(path_str).expanduser().resolve()
+    if not p.exists():
+        sys.exit(f"Error: JSON file not found: {p}")
+    data = json.loads(p.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, expected_type):
+        sys.exit(f"Error: expected a JSON {expected_type.__name__} in {p}")
+    return data
+
+
+def map_clip_time_to_source(clip_t: float, cuts: list[dict]) -> float:
+    """Map remapped clip timestamp onto original source media timestamp."""
+    acc = 0.0
+    for c in cuts:
+        dur = max(0.0, c["end"] - c["start"])
+        if clip_t <= acc + dur:
+            return c["start"] + (clip_t - acc)
+        acc += dur
+    return cuts[-1]["end"]
+
+
+def in_any_window(t: float, windows: list[dict] | None) -> bool:
+    """Check whether clip time t falls inside any tracking window."""
+    if not windows:
+        return True
+    return any(float(w["start"]) <= t <= float(w["end"]) for w in windows)
+
+
+def compute_face_track(
+    video_path: Path,
+    cuts: list[dict],
+    total_dur: float,
+    track_windows: list[dict] | None,
+    sample_step: float = 0.25,
+    kf_step: float = 1.0,
+) -> list[tuple[float, float, float]]:
+    """Detect and smooth speaker face centers selectively inside track_windows."""
+    try:
+        import cv2
+    except ImportError:
+        sys.exit("Error: --track-face requires opencv-python-headless (`pip install opencv-python-headless`).")
+
+    casc_dir = Path(cv2.data.haarcascades)
+    frontal = cv2.CascadeClassifier(str(casc_dir / "haarcascade_frontalface_alt2.xml"))
+    profile = cv2.CascadeClassifier(str(casc_dir / "haarcascade_profileface.xml"))
+    if frontal.empty() or profile.empty():
+        sys.exit("Error: OpenCV Haar cascades could not be loaded.")
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        sys.exit(f"Error: OpenCV failed to open {video_path}")
+
+    default_cx, default_cy = 0.50, 0.45
+    sm_cx, sm_cy = default_cx, default_cy
+    raw_samples: list[tuple[float, float, float]] = []
+
+    t = 0.0
+    while t <= total_dur + 1e-6:
+        ct = min(t, total_dur)
+        if not in_any_window(ct, track_windows):
+            sm_cx = sm_cx * 0.7 + default_cx * 0.3
+            sm_cy = sm_cy * 0.7 + default_cy * 0.3
+            raw_samples.append((ct, sm_cx, sm_cy))
+            t += sample_step
+            continue
+
+        src_t = map_clip_time_to_source(ct, cuts)
+        cap.set(cv2.CAP_PROP_POS_MSEC, src_t * 1000.0)
+        ok, frame = cap.read()
+        if ok and frame is not None:
+            fh, fw = frame.shape[:2]
+            scale_w = 640.0
+            scale_r = scale_w / float(fw)
+            small = cv2.resize(frame, (int(scale_w), int(round(fh * scale_r))))
+            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+            gray = cv2.equalizeHist(gray)
+            sh, sw = gray.shape[:2]
+            min_sz = (max(36, int(sw * 0.08)), max(36, int(sw * 0.08)))
+
+            cands: list[tuple[float, float, float]] = []
+            for (x, y, w, h) in frontal.detectMultiScale(gray, 1.12, 4, minSize=min_sz):
+                cands.append(((x + 0.5 * w) / sw, (y + 0.46 * h) / sh, w * h * 1.2))
+            for (x, y, w, h) in profile.detectMultiScale(gray, 1.12, 4, minSize=min_sz):
+                cands.append(((x + 0.5 * w) / sw, (y + 0.46 * h) / sh, w * h))
+            gray_flip = cv2.flip(gray, 1)
+            for (x, y, w, h) in profile.detectMultiScale(gray_flip, 1.12, 4, minSize=min_sz):
+                fx = sw - (x + w)
+                cands.append(((fx + 0.5 * w) / sw, (y + 0.46 * h) / sh, w * h))
+
+            if cands:
+                # Prefer candidates close to previous target and away from left-corner logos
+                best = max(
+                    cands,
+                    key=lambda c: c[2] / (1.0 + 4.0 * ((c[0] - sm_cx) ** 2 + (c[1] - sm_cy) ** 2)),
+                )
+                det_cx = max(0.28, min(0.68, best[0] - 0.02))
+                det_cy = max(0.32, min(0.58, best[1]))
+                sm_cx = sm_cx * 0.78 + det_cx * 0.22
+                sm_cy = sm_cy * 0.78 + det_cy * 0.22
+
+        raw_samples.append((ct, sm_cx, sm_cy))
+        t += sample_step
+
+    cap.release()
+
+    # Downsample to ~kf_step keyframes for clean piecewise-linear FFmpeg expressions
+    keyframes: list[tuple[float, float, float]] = [raw_samples[0]]
+    for s in raw_samples[1:-1]:
+        if s[0] - keyframes[-1][0] >= kf_step - 1e-4:
+            keyframes.append(s)
+    if raw_samples[-1][0] > keyframes[-1][0] + 1e-3:
+        keyframes.append(raw_samples[-1])
+    return keyframes
+
+
+def build_pwl_expr(points: list[tuple[float, float]]) -> str:
+    """Build a compact FFmpeg piecewise-linear expression over (time, value) pairs."""
+    if not points:
+        return "0.5000"
+    if len(points) == 1:
+        return f"{points[0][1]:.4f}"
+    expr = f"{points[-1][1]:.4f}"
+    for i in range(len(points) - 2, -1, -1):
+        t0, v0 = points[i]
+        t1, v1 = points[i + 1]
+        dt = max(1e-3, t1 - t0)
+        seg = f"({v0:.4f}+({v1 - v0:.4f})*(t-{t0:.3f})/{dt:.3f})"
+        expr = f"if(lt(t\\,{t1:.3f})\\,{seg}\\,{expr})"
+    return expr
+
+
+def build_zoom_and_shake_exprs(
+    beats: dict,
+    fallback_zoom: float,
+    total_dur: float,
+) -> tuple[str, str, str]:
+    """Build FFmpeg expressions for zoom ramps, cosine zoom pulses, punch-ins, and shake."""
+    ramps = beats.get("ramps", [])
+    pulses = beats.get("zoom_pulses", [])
+    impacts = beats.get("impacts", [])
+    base_zoom = max(1.03, float(beats.get("base_zoom", fallback_zoom)))
+
+    if not ramps:
+        ramp_expr = f"({base_zoom:.4f})"
+    else:
+        ramp_parts = []
+        for r in ramps:
+            st = float(r["start"])
+            en = float(r["end"])
+            if en <= st:
+                continue
+            zf = float(r.get("from", base_zoom))
+            zt = float(r.get("to", base_zoom))
+            ramp_parts.append(
+                f"between(t\\,{st:.3f}\\,{en:.3f})*({zf:.4f}+({zt - zf:.4f})*(t-{st:.3f})/{en - st:.3f})"
+            )
+        ramp_expr = f"({'+'.join(ramp_parts)})" if ramp_parts else f"({base_zoom:.4f})"
+
+    pulse_parts = []
+    for p in pulses:
+        in_start = float(p["in_start"])
+        in_dur = max(0.05, float(p.get("in_dur", 0.30)))
+        hold_dur = max(0.0, float(p.get("hold_dur", 1.20)))
+        out_dur = max(0.0, float(p.get("out_dur", 0.32)))
+        target_z = float(p.get("target_zoom", base_zoom + 0.22))
+        dz = target_z - base_zoom
+        in_end = in_start + in_dur
+        out_start = in_end + hold_dur
+        out_end = out_start + out_dur
+        pulse_parts.append(
+            f"gte(t\\,{in_start:.3f})*lt(t\\,{in_end:.3f})*({dz:.4f})*0.5*(1-cos(PI*(t-{in_start:.3f})/{in_dur:.3f}))"
+        )
+        if hold_dur > 0:
+            hold_end = out_start if out_dur > 0 else max(out_start, total_dur + 1.0)
+            pulse_parts.append(
+                f"gte(t\\,{in_end:.3f})*lt(t\\,{hold_end:.3f})*({dz:.4f})"
+            )
+        if out_dur > 0:
+            pulse_parts.append(
+                f"gte(t\\,{out_start:.3f})*lt(t\\,{out_end:.3f})*({dz:.4f})*0.5*(1+cos(PI*(t-{out_start:.3f})/{out_dur:.3f}))"
+            )
+
+    boost_parts = []
+    sx_parts = []
+    sy_parts = []
+    for imp in impacts:
+        t0 = float(imp["time"])
+        bdur = max(0.08, float(imp.get("duration", 0.35)))
+        boost = float(imp.get("zoom_boost", 0.16))
+        amp = float(imp.get("shake_px", 10.0))
+        sdur = max(0.08, float(imp.get("shake_dur", 0.28)))
+        boost_parts.append(
+            f"between(t\\,{t0:.3f}\\,{t0 + bdur:.3f})*{boost:.4f}*exp(-5.0*(t-{t0:.3f})/{bdur:.3f})"
+        )
+        if amp > 0:
+            sx_parts.append(
+                f"between(t\\,{t0:.3f}\\,{t0 + sdur:.3f})*{amp:.2f}*exp(-9.0*(t-{t0:.3f})/{sdur:.3f})*sin(55.0*(t-{t0:.3f}))"
+            )
+            sy_parts.append(
+                f"between(t\\,{t0:.3f}\\,{t0 + sdur:.3f})*{amp * 0.75:.2f}*exp(-9.0*(t-{t0:.3f})/{sdur:.3f})*cos(43.0*(t-{t0:.3f}))"
+            )
+
+    pulse_expr = f"+({'+'.join(pulse_parts)})" if pulse_parts else ""
+    boost_expr = f"+({'+'.join(boost_parts)})" if boost_parts else ""
+    zoom_expr = f"max(1.0300\\,{ramp_expr}{pulse_expr}{boost_expr})"
+    sx_expr = "+".join(sx_parts) if sx_parts else "0"
+    sy_expr = "+".join(sy_parts) if sy_parts else "0"
+    return zoom_expr, sx_expr, sy_expr
+
+
+def add_graphic_filters(
+    filters: list[str],
+    in_label: str,
+    graphics: list[dict],
+    font_esc: str,
+    tmp_dir: Path,
+) -> str:
+    """Append minimal modern graphic card filters and return final video label."""
+    cur = in_label
+    for idx, g in enumerate(graphics):
+        gtype = g.get("type", "stat_card")
+        start = float(g.get("start", 1.0))
+        end = float(g.get("end", start + 3.5))
+        if end <= start:
+            continue
+        pos = g.get("position", "bottom_left")
+        card_w = int(g.get("width", 660 if gtype != "lower_third" else 560))
+        card_h = int(g.get("height", 170 if gtype == "stat_card" else 120))
+        x = 90 if "left" in pos else (CANVAS_W - card_w) // 2
+        y = 1360 if "bottom" in pos else 630
+        if gtype == "lower_third":
+            y = 1420
+        enable_expr = f"between(t\\,{start:.3f}\\,{end:.3f})"
+        alpha_expr = fade_alpha_expr(start, end, 0.22)
+
+        bg_lbl = f"gbg_{idx}"
+        bdr_lbl = f"gbdr_{idx}"
+        filters.append(
+            f"[{cur}]drawbox=x={x}:y={y}:w={card_w}:h={card_h}:"
+            f"color=0x0E0E12@0.86:t=fill:enable='{enable_expr}'[{bg_lbl}]"
+        )
+        filters.append(
+            f"[{bg_lbl}]drawbox=x={x}:y={y}:w={card_w}:h={card_h}:"
+            f"color=0xFFFFFF@0.22:t=2:enable='{enable_expr}'[{bdr_lbl}]"
+        )
+        cur = bdr_lbl
+
+        if gtype in ("callout", "stat_card"):
+            bar_lbl = f"gbar_{idx}"
+            accent = g.get("accent", "0xF59E0B")
+            filters.append(
+                f"[{cur}]drawbox=x={x}:y={y}:w=6:h={card_h}:"
+                f"color={accent}@0.95:t=fill:enable='{enable_expr}'[{bar_lbl}]"
+            )
+            cur = bar_lbl
+
+        if gtype == "stat_card":
+            rows = [
+                (str(g.get("eyebrow", "KEY INSIGHT")).upper(), 22, "0x9CA3AF", y + 22),
+                (str(g.get("value", "")), 52, "0xFFFFFF", y + 54),
+                (str(g.get("subtext", "")), 24, "0xD1D5DB", y + 120),
+            ]
+        elif gtype == "lower_third":
+            rows = [
+                (str(g.get("name", "")), 36, "0xFFFFFF", y + 22),
+                (str(g.get("role", "")), 24, "0x9CA3AF", y + 70),
+            ]
+        else:
+            rows = [
+                (str(g.get("title", "")), 32, "0xFFFFFF", y + 22),
+                (str(g.get("body", "")), 24, "0xD1D5DB", y + 70),
+            ]
+
+        for r_idx, (txt, fsize, color, ry) in enumerate(rows):
+            if not txt.strip():
+                continue
+            txt_file = tmp_dir / f"g_{idx}_{r_idx}.txt"
+            txt_file.write_text(txt, encoding="utf-8", newline="\n")
+            next_lbl = f"gtxt_{idx}_{r_idx}"
+            filters.append(
+                f"[{cur}]drawtext=fontfile='{font_esc}':textfile='{escape_ff_path(txt_file)}':"
+                f"expansion=none:fontsize={fsize}:fontcolor={color}:x={x + 26}:y={ry}:"
+                f"alpha='{alpha_expr}':enable='{enable_expr}'[{next_lbl}]"
+            )
+            cur = next_lbl
+    return cur
+
+
+def load_local_brand() -> dict[str, str]:
+    """Load optional gitignored local_brand.json (handle/avatar/badge) from skill root."""
+    cfg_path = Path(__file__).resolve().parent.parent / "local_brand.json"
+    if cfg_path.exists():
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items() if v}
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {}
+
+
+def main() -> None:
+    local_brand = load_local_brand()
+    default_handle = (
+        os.environ.get("PODCAST_CLIPPER_HANDLE")
+        or local_brand.get("handle")
+        or "@YourChannel"
+    )
+    default_avatar = local_brand.get("avatar") or DEFAULT_AVATAR
+    default_badge = local_brand.get("badge") or DEFAULT_BADGE
+
+    parser = argparse.ArgumentParser(
+        description="Render a vertical CapCut-1204 style dark-cinema podcast clip via FFmpeg."
+    )
+    parser.add_argument("--input", required=True, help="Source podcast video path.")
+    parser.add_argument("--start", default=None, help="Clip start time (sec or HH:MM:SS).")
+    parser.add_argument("--end", default=None, help="Clip end time (sec or HH:MM:SS).")
+    parser.add_argument(
+        "--cuts-json",
+        default=None,
+        help="Optional JSON list of {start, end} segments to jump-cut together.",
+    )
+    parser.add_argument("--hook", required=True, help="2-line header hook text.")
+    parser.add_argument("--output", required=True, help="Output MP4 file path.")
+    parser.add_argument("--handle", default=default_handle, help="Header handle text.")
+    parser.add_argument(
+        "--no-profile",
+        action="store_true",
+        help="Omit avatar, handle, and verified badge (keep only 2-line hook above video).",
+    )
+    parser.add_argument("--avatar", default=default_avatar, help="Avatar image path.")
+    parser.add_argument("--badge", default=default_badge, help="Verified badge path.")
+    parser.add_argument("--font", default=DEFAULT_FONT, help="TTF font path.")
+    parser.add_argument("--broll-json", default=None, help="Optional B-roll cutaways JSON.")
+    parser.add_argument("--graphics-json", default=None, help="Optional graphics JSON.")
+    parser.add_argument("--beats-json", default=None, help="Optional hard-edit zoom/shake beats JSON.")
+    parser.add_argument("--sfx-json", default=None, help="Optional synced SFX JSON list.")
+    parser.add_argument(
+        "--track-face",
+        action="store_true",
+        help="Enable selective OpenCV speaker face tracking inside track_windows.",
+    )
+    parser.add_argument(
+        "--music",
+        default=None,
+        help="Background music file. Defaults to assets/music/default_bed.mp3 unless --no-music is set.",
+    )
+    parser.add_argument(
+        "--no-music",
+        action="store_true",
+        help="Disable default background music bed.",
+    )
+    parser.add_argument(
+        "--music-lufs",
+        type=float,
+        default=-24.0,
+        help="Target loudness of music bed in LUFS. Default: -24.0.",
+    )
+    parser.add_argument(
+        "--music-db",
+        type=float,
+        default=0.0,
+        help="Extra music gain trim in dB on top of --music-lufs. Default: 0.0.",
+    )
+    parser.add_argument("--subtitles", default=None, help="Optional .srt or .ass captions.")
+    parser.add_argument(
+        "--caption-blend",
+        choices=["normal", "invert"],
+        default="normal",
+        help="Caption compositing mode. 'invert' uses RGB difference over black canvas.",
+    )
+    parser.add_argument(
+        "--sub-fonts-dir",
+        default=None,
+        help="Optional directory with subtitle TTFs (auto-includes Windows User Fonts for invert).",
+    )
+    parser.add_argument(
+        "--floating-subtitles",
+        default=None,
+        help="Optional .ass file for floating kinetic emphasis words (normal alpha blend).",
+    )
+    parser.add_argument(
+        "--watermark",
+        default=None,
+        help="Optional campaign watermark image path (kept visible full duration).",
+    )
+    parser.add_argument(
+        "--watermark-pos",
+        choices=["top_center", "bottom_center", "center_low"],
+        default="bottom_center",
+        help="Non-corner watermark position inside the video window. Default: bottom_center.",
+    )
+    parser.add_argument(
+        "--watermark-width",
+        type=int,
+        default=320,
+        help="Watermark target width in pixels (aspect preserved). Default: 320.",
+    )
+    parser.add_argument(
+        "--watermark-opacity",
+        type=float,
+        default=0.88,
+        help="Watermark opacity from 0.0 to 1.0. Default: 0.88.",
+    )
+    parser.add_argument("--zoom", type=float, default=1.05, help="Subtle video push-in scale.")
+    parser.add_argument("--verify-frames", default=None, help="Directory for QA PNG frames.")
+    args = parser.parse_args()
+
+    ffmpeg_bin = require_bin("ffmpeg")
+    ffprobe_bin = require_bin("ffprobe")
+
+    input_path = Path(args.input).expanduser().resolve()
+    if not input_path.exists():
+        sys.exit(f"Error: input video not found: {input_path}")
+    out_path = Path(args.output).expanduser().resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    font_path = resolve_font(args.font)
+    avatar_path = Path(args.avatar).expanduser().resolve()
+    badge_path = Path(args.badge).expanduser().resolve()
+
+    cuts = load_json_arg(args.cuts_json, list)
+    if not cuts:
+        if args.start is None or args.end is None:
+            sys.exit("Error: provide either --start/--end or --cuts-json.")
+        cuts = [{"start": parse_time(args.start), "end": parse_time(args.end)}]
+    else:
+        cuts = [{"start": parse_time(c["start"]), "end": parse_time(c["end"])} for c in cuts]
+
+    total_dur = sum(max(0.0, c["end"] - c["start"]) for c in cuts)
+    if total_dur <= 0.1:
+        sys.exit("Error: total clip duration must be > 0.1 seconds.")
+
+    # Fast input seek before -i so long 1-hour 1440p/4K files don't decode from 0s
+    seek_base = max(0.0, min(c["start"] for c in cuts) - 2.0)
+    seek_span = (max(c["end"] for c in cuts) + 2.0) - seek_base
+    rel_cuts = [
+        {"start": c["start"] - seek_base, "end": c["end"] - seek_base}
+        for c in cuts
+    ]
+
+    brolls = load_json_arg(args.broll_json, list)
+    graphics = load_json_arg(args.graphics_json, list)
+    beats = load_json_arg(args.beats_json, dict)
+    sfx_list = load_json_arg(args.sfx_json, list)
+    src_has_audio = has_audio_stream(ffprobe_bin, input_path)
+
+    face_kfs: list[tuple[float, float, float]] = []
+    if args.track_face:
+        print("Computing selective face-tracking keyframes...")
+        face_kfs = compute_face_track(
+            input_path, cuts, total_dur, beats.get("track_windows")
+        )
+        print(f"Tracked {len(face_kfs)} face keyframes.")
+
+    with tempfile.TemporaryDirectory(prefix="podcast_clip_") as tmp:
+        tmp_dir = Path(tmp)
+        hook_file = tmp_dir / "hook.txt"
+        hook_file.write_text(format_hook(args.hook), encoding="utf-8", newline="\n")
+        handle_file = tmp_dir / "handle.txt"
+        handle_file.write_text(args.handle, encoding="utf-8", newline="\n")
+
+        extra_font_dir: Path | None = None
+        if args.sub_fonts_dir:
+            extra_font_dir = Path(args.sub_fonts_dir).expanduser().resolve()
+        elif Path(USER_FONTS_DIR).exists():
+            extra_font_dir = Path(USER_FONTS_DIR)
+        sub_fonts_stage = stage_subtitle_fonts(tmp_dir, font_path, extra_font_dir)
+
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-ss",
+            f"{seek_base:.3f}",
+            "-t",
+            f"{seek_span:.3f}",
+            "-i",
+            str(input_path),
+        ]
+        input_idx = 1
+
+        avatar_idx = None
+        if not args.no_profile and avatar_path.exists():
+            cmd.extend(["-i", str(avatar_path)])
+            avatar_idx = input_idx
+            input_idx += 1
+
+        badge_idx = None
+        if not args.no_profile and badge_path.exists():
+            cmd.extend(["-i", str(badge_path)])
+            badge_idx = input_idx
+            input_idx += 1
+
+        broll_inputs: list[tuple[int, dict]] = []
+        for br in brolls:
+            br_path = Path(br["path"]).expanduser().resolve()
+            if not br_path.exists():
+                sys.exit(f"Error: B-roll file not found: {br_path}")
+            br_dur = max(0.2, float(br["end"]) - float(br["start"]))
+            is_img = br_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+            if is_img:
+                cmd.extend(["-loop", "1", "-t", f"{br_dur:.3f}", "-i", str(br_path)])
+            else:
+                cmd.extend(["-i", str(br_path)])
+            broll_inputs.append((input_idx, br))
+            input_idx += 1
+
+        music_idx = None
+        default_music = (
+            Path(__file__).resolve().parent.parent / "assets" / "music" / "default_bed.mp3"
+        )
+        m_path: Path | None = None
+        if not args.no_music:
+            if args.music:
+                m_path = Path(args.music).expanduser().resolve()
+                if not m_path.exists():
+                    sys.exit(f"Error: music file not found: {m_path}")
+            elif default_music.exists():
+                m_path = default_music
+        if m_path is not None:
+            print(f"Music: {m_path} (target {args.music_lufs:.1f} LUFS, trim {args.music_db:+.1f} dB)")
+            cmd.extend(["-stream_loop", "-1", "-i", str(m_path)])
+            music_idx = input_idx
+            input_idx += 1
+        else:
+            print("Music: no music")
+
+        sfx_inputs: list[tuple[int | None, dict]] = []
+        for sx in sfx_list:
+            stype = sx.get("type", "file")
+            if stype == "file":
+                s_path = Path(sx["path"]).expanduser().resolve()
+                if not s_path.exists():
+                    sys.exit(f"Error: SFX file not found: {s_path}")
+                cmd.extend(["-i", str(s_path)])
+                sfx_inputs.append((input_idx, sx))
+                input_idx += 1
+            else:
+                sfx_inputs.append((None, sx))
+
+        wm_idx = None
+        if args.watermark:
+            wm_path = Path(args.watermark).expanduser().resolve()
+            if not wm_path.exists():
+                sys.exit(f"Error: watermark file not found: {wm_path}")
+            cmd.extend(["-i", str(wm_path)])
+            wm_idx = input_idx
+            input_idx += 1
+
+        filters: list[str] = []
+
+        # 1. Main speaker video + audio cuts with explicit split/asplit and interleaved concat
+        n_cuts = len(rel_cuts)
+        if n_cuts == 1:
+            st, en = rel_cuts[0]["start"], rel_cuts[0]["end"]
+            filters.append(
+                f"[0:v]trim=start={st:.3f}:end={en:.3f},setpts=PTS-STARTPTS[v_joined]"
+            )
+            if src_has_audio:
+                filters.append(
+                    f"[0:a]atrim=start={st:.3f}:end={en:.3f},asetpts=PTS-STARTPTS[a_joined]"
+                )
+        else:
+            v_splits = "".join(f"[vs_{i}]" for i in range(n_cuts))
+            filters.append(f"[0:v]split={n_cuts}{v_splits}")
+            if src_has_audio:
+                a_splits = "".join(f"[as_{i}]" for i in range(n_cuts))
+                filters.append(f"[0:a]asplit={n_cuts}{a_splits}")
+
+            concat_inputs = []
+            for i, c in enumerate(rel_cuts):
+                st, en = c["start"], c["end"]
+                filters.append(
+                    f"[vs_{i}]trim=start={st:.3f}:end={en:.3f},setpts=PTS-STARTPTS[vcut_{i}]"
+                )
+                concat_inputs.append(f"[vcut_{i}]")
+                if src_has_audio:
+                    filters.append(
+                        f"[as_{i}]atrim=start={st:.3f}:end={en:.3f},asetpts=PTS-STARTPTS[acut_{i}]"
+                    )
+                    concat_inputs.append(f"[acut_{i}]")
+
+            if src_has_audio:
+                filters.append(
+                    f"{''.join(concat_inputs)}concat=n={n_cuts}:v=1:a=1[v_joined][a_joined]"
+                )
+            else:
+                filters.append(
+                    f"{''.join(concat_inputs)}concat=n={n_cuts}:v=1:a=0[v_joined]"
+                )
+
+        # Scale/crop speaker into rounded window with dynamic zooms, shake & selective face tracking
+        if beats or args.track_face:
+            zoom_expr, sx_expr, sy_expr = build_zoom_and_shake_exprs(
+                beats, args.zoom, total_dur
+            )
+            if face_kfs:
+                cx_expr = build_pwl_expr([(k[0], k[1]) for k in face_kfs])
+                cy_expr = build_pwl_expr([(k[0], k[2]) for k in face_kfs])
+            else:
+                cx_expr = "0.5000"
+                cy_expr = "0.5000"
+            filters.append(
+                f"[v_joined]fps={FPS:.4f},"
+                f"scale=w='trunc(iw*max({WIN_W}/iw\\,{WIN_H}/ih)*({zoom_expr})/2)*2':"
+                f"h='trunc(ih*max({WIN_W}/iw\\,{WIN_H}/ih)*({zoom_expr})/2)*2':eval=frame,"
+                f"crop=w={WIN_W}:h={WIN_H}:"
+                f"x='clip(({cx_expr})*iw-{WIN_W // 2}+({sx_expr})\\,0\\,iw-{WIN_W})':"
+                f"y='clip(({cy_expr})*ih-{WIN_H // 2}+({sy_expr})\\,0\\,ih-{WIN_H})',"
+                f"setsar=1[v_win_base]"
+            )
+        else:
+            push = max(1.0, args.zoom)
+            filters.append(
+                f"[v_joined]fps={FPS:.4f},"
+                f"scale=w='iw*max({WIN_W}/iw,{WIN_H}/ih)':h='ih*max({WIN_W}/iw,{WIN_H}/ih)',"
+                f"crop={WIN_W}:{WIN_H},"
+                f"scale=w='trunc({WIN_W}*(1+{push - 1:.4f}*t/{total_dur:.3f})/2)*2':"
+                f"h='trunc({WIN_H}*(1+{push - 1:.4f}*t/{total_dur:.3f})/2)*2':eval=frame,"
+                f"crop={WIN_W}:{WIN_H},setsar=1[v_win_base]"
+            )
+
+        # 2. Layer B-roll cutaways inside the exact video window before rounding
+        cur_win = "v_win_base"
+        for idx, (br_idx, br) in enumerate(broll_inputs):
+            br_start = float(br["start"])
+            br_end = float(br["end"])
+            br_dur = max(0.2, br_end - br_start)
+            kb = br.get("ken_burns", True)
+            scale_expr = (
+                f"scale=w='trunc({WIN_W}*(1+0.07*t/{br_dur:.3f})/2)*2':"
+                f"h='trunc({WIN_H}*(1+0.07*t/{br_dur:.3f})/2)*2':eval=frame,"
+                if kb
+                else ""
+            )
+            filters.append(
+                f"[{br_idx}:v]trim=duration={br_dur:.3f},fps={FPS:.4f},"
+                f"scale=w='iw*max({WIN_W}/iw,{WIN_H}/ih)':h='ih*max({WIN_W}/iw,{WIN_H}/ih)',"
+                f"crop={WIN_W}:{WIN_H},{scale_expr}"
+                f"crop={WIN_W}:{WIN_H},setsar=1,"
+                f"setpts=PTS-STARTPTS+{br_start:.3f}/TB[br_{idx}]"
+            )
+            next_win = f"v_win_br_{idx}"
+            filters.append(
+                f"[{cur_win}][br_{idx}]overlay=0:0:enable='between(t\\,{br_start:.3f}\\,{br_end:.3f})':eof_action=pass[{next_win}]"
+            )
+            cur_win = next_win
+
+        # 3. Single-frame rounded-rect alpha mask looped via alphamerge (fast)
+        mask_expr = build_rounded_rect_mask_expr(WIN_W, WIN_H, WIN_RADIUS)
+        filters.append(
+            f"color=c=black:s={WIN_W}x{WIN_H}:r={FPS:.4f}:d=0.04,"
+            f"format=gray,geq=lum='{mask_expr}',"
+            f"loop=loop=-1:size=1:start=0,trim=duration={total_dur:.3f}[win_mask]"
+        )
+        filters.append(f"[{cur_win}]format=rgba[win_rgba]")
+        filters.append("[win_rgba][win_mask]alphamerge[win_rounded]")
+
+        # 4. Black 1080x1920 canvas + rounded video window
+        filters.append(
+            f"color=c=black:s={CANVAS_W}x{CANVAS_H}:r={FPS:.4f}:d={total_dur:.3f}[canvas]"
+        )
+        filters.append(f"[canvas][win_rounded]overlay={WIN_X}:{WIN_Y}:shortest=1[stage_vid]")
+        cur_stage = "stage_vid"
+
+        # 5. Header: circular avatar, channel handle, verified badge, 2-line hook
+        if avatar_idx is not None:
+            av_sz = 148
+            av_mask = build_circle_mask_expr(av_sz)
+            filters.append(
+                f"[{avatar_idx}:v]crop=min(iw\\,ih):min(iw\\,ih):(iw-min(iw\\,ih))*0.58:0,"
+                f"scale={av_sz}:{av_sz},format=rgba[av_rgba]"
+            )
+            filters.append(
+                f"color=c=black:s={av_sz}x{av_sz}:r={FPS:.4f}:d=0.04,"
+                f"format=gray,geq=lum='{av_mask}'[av_mask]"
+            )
+            filters.append(
+                f"[av_rgba][av_mask]alphamerge,"
+                f"loop=loop=-1:size=1:start=0,fps={FPS:.4f},trim=duration={total_dur:.3f}[av_circ]"
+            )
+            filters.append(f"[{cur_stage}][av_circ]overlay=88:205:shortest=1[stage_av]")
+            cur_stage = "stage_av"
+
+        font_esc = escape_ff_path(font_path)
+        if not args.no_profile:
+            filters.append(
+                f"[{cur_stage}]drawtext=fontfile='{font_esc}':textfile='{escape_ff_path(handle_file)}':"
+                f"expansion=none:fontsize=52:fontcolor=white:x=262:y=252[stage_handle]"
+            )
+            cur_stage = "stage_handle"
+
+        if badge_idx is not None:
+            bd_sz = 48
+            bd_x = 262 + max(len(args.handle), 4) * 29 + 10
+            filters.append(
+                f"[{badge_idx}:v]scale={bd_sz}:{bd_sz},format=rgba,"
+                f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
+                f"a='if(gt(hypot(X-{bd_sz/2:.1f},Y-{bd_sz/2:.1f}),{bd_sz*0.36:.1f})*"
+                f"gt(r(X,Y),210)*gt(g(X,Y),210)*gt(b(X,Y),210),0,255)',"
+                f"loop=loop=-1:size=1:start=0,fps={FPS:.4f},trim=duration={total_dur:.3f}[bd_clean]"
+            )
+            filters.append(f"[{cur_stage}][bd_clean]overlay={bd_x}:255:shortest=1[stage_bd]")
+            cur_stage = "stage_bd"
+
+        hook_y = 420 if args.no_profile else 392
+        filters.append(
+            f"[{cur_stage}]drawtext=fontfile='{font_esc}':textfile='{escape_ff_path(hook_file)}':"
+            f"expansion=none:fontsize=50:fontcolor=white:line_spacing=12:x=108:y={hook_y}[stage_hook]"
+        )
+        cur_stage = "stage_hook"
+
+        # 6. Minimal modern graphic cards
+        if graphics:
+            cur_stage = add_graphic_filters(filters, cur_stage, graphics, font_esc, tmp_dir)
+
+        # 7. Clean captions (normal or true RGB difference invert)
+        sub_fonts_esc = escape_ff_path(sub_fonts_stage)
+        if args.subtitles:
+            sub_path = Path(args.subtitles).expanduser().resolve()
+            if not sub_path.exists():
+                sys.exit(f"Error: subtitle file not found: {sub_path}")
+            sub_esc = escape_ff_path(sub_path)
+            if args.caption_blend == "invert":
+                if sub_path.suffix.lower() != ".ass":
+                    sys.exit("Error: --caption-blend invert requires an .ass subtitle file.")
+                filters.append(
+                    f"color=c=black:s={CANVAS_W}x{CANVAS_H}:r={FPS:.4f}:d={total_dur:.3f},"
+                    f"ass='{sub_esc}':fontsdir='{sub_fonts_esc}',format=gbrp[sub_inv_mask]"
+                )
+                filters.append(f"[{cur_stage}]format=gbrp[stage_pre_inv]")
+                filters.append(
+                    "[stage_pre_inv][sub_inv_mask]blend=all_mode=difference,format=rgb24[stage_sub]"
+                )
+            elif sub_path.suffix.lower() == ".ass":
+                filters.append(
+                    f"[{cur_stage}]ass='{sub_esc}':fontsdir='{sub_fonts_esc}'[stage_sub]"
+                )
+            else:
+                filters.append(
+                    f"[{cur_stage}]subtitles='{sub_esc}':fontsdir='{sub_fonts_esc}':force_style="
+                    f"'FontName=TikTok Display Medium,FontSize=16,PrimaryColour=&H00FFFFFF,"
+                    f"OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,"
+                    f"Alignment=2,MarginV=360'[stage_sub]"
+                )
+            cur_stage = "stage_sub"
+
+        # 7a. Floating kinetic emphasis words (rendered with normal alpha + drop shadow)
+        if args.floating_subtitles:
+            fsub_path = Path(args.floating_subtitles).expanduser().resolve()
+            if not fsub_path.exists():
+                sys.exit(f"Error: floating subtitle file not found: {fsub_path}")
+            filters.append(
+                f"[{cur_stage}]ass='{escape_ff_path(fsub_path)}':fontsdir='{sub_fonts_esc}'[stage_float]"
+            )
+            cur_stage = "stage_float"
+
+        # 7b. Campaign watermark (visible full clip, strictly away from corners)
+        if wm_idx is not None:
+            wm_w = max(80, int(args.watermark_width))
+            wm_op = min(1.0, max(0.05, float(args.watermark_opacity)))
+            wm_y_map = {
+                "top_center": 615,
+                "center_low": 1260,
+                "bottom_center": 1470,
+            }
+            wm_y = wm_y_map[args.watermark_pos]
+            filters.append(
+                f"[{wm_idx}:v]scale={wm_w}:-1,format=rgba,"
+                f"colorchannelmixer=aa={wm_op:.2f},"
+                f"loop=loop=-1:size=1:start=0,fps={FPS:.4f},trim=duration={total_dur:.3f}[wm_loop]"
+            )
+            filters.append(
+                f"[{cur_stage}][wm_loop]overlay=(W-w)/2:{wm_y}:shortest=1[stage_wm]"
+            )
+            cur_stage = "stage_wm"
+
+        filters.append(f"[{cur_stage}]format=yuv420p[v_out]")
+
+        # 8. Audio normalization + ducked music bed + synced SFX hits/risers
+        if src_has_audio:
+            filters.append(
+                "[a_joined]aresample=48000,aformat=channel_layouts=stereo,"
+                "loudnorm=I=-14:TP=-1:LRA=11,"
+                "aresample=48000,aformat=channel_layouts=stereo[a_norm]"
+            )
+            mix_labels: list[str] = []
+            if music_idx is not None or sfx_inputs:
+                if music_idx is not None:
+                    filters.append("[a_norm]asplit=2[a_main][a_sc]")
+                    mix_labels.append("[a_main]")
+                    fade_out_st = max(0.0, total_dur - 1.2)
+                    filters.append(
+                        f"[{music_idx}:a]atrim=duration={total_dur:.3f},asetpts=PTS-STARTPTS,"
+                        f"aresample=48000,aformat=channel_layouts=stereo,"
+                        f"loudnorm=I={args.music_lufs}:TP=-6:LRA=11,"
+                        f"aresample=48000,aformat=channel_layouts=stereo,"
+                        f"volume={args.music_db}dB,"
+                        f"afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st:.3f}:d=1.2[m_bed]"
+                    )
+                    filters.append(
+                        "[m_bed][a_sc]sidechaincompress=threshold=0.06:ratio=2.5:"
+                        "attack=40:release=450:makeup=1[m_duck]"
+                    )
+                    mix_labels.append("[m_duck]")
+                else:
+                    mix_labels.append("[a_norm]")
+
+                for s_i, (s_idx, sx) in enumerate(sfx_inputs):
+                    t0 = max(0.0, float(sx.get("time", 0.0)))
+                    delay_ms = int(round(t0 * 1000.0))
+                    gain_db = float(sx.get("gain_db", -6.0))
+                    stype = sx.get("type", "file")
+                    lbl = f"sfx_{s_i}"
+                    if stype == "bass_hit":
+                        sdur = max(0.25, float(sx.get("duration", 0.65)))
+                        expr = "0.85*exp(-6.5*t)*sin(2*PI*(34*t+(55/12)*(1-exp(-12*t))))"
+                        filters.append(
+                            f"aevalsrc=exprs='{expr}|{expr}':c=stereo:s=48000:d={sdur:.3f},"
+                            f"lowpass=f=180,afade=t=in:st=0:d=0.008,"
+                            f"afade=t=out:st={max(0.05, sdur - 0.12):.3f}:d=0.12,"
+                            f"volume={gain_db:.1f}dB,adelay={delay_ms}|{delay_ms}[{lbl}]"
+                        )
+                    else:
+                        t_st = max(0.0, float(sx.get("trim_start", 0.0)))
+                        sdur = sx.get("duration")
+                        trim_part = (
+                            f"atrim=start={t_st:.3f}:end={t_st + float(sdur):.3f}"
+                            if sdur
+                            else f"atrim=start={t_st:.3f}"
+                        )
+                        fade_out = (
+                            f",afade=t=out:st={max(0.05, float(sdur) - 0.05):.3f}:d=0.05"
+                            if sdur
+                            else ""
+                        )
+                        hp_val = sx.get("highpass")
+                        hp_part = f",highpass=f={int(hp_val)}" if hp_val else ""
+                        filters.append(
+                            f"[{s_idx}:a]{trim_part},asetpts=PTS-STARTPTS,"
+                            f"aresample=48000,aformat=channel_layouts=stereo,"
+                            f"afade=t=in:st=0:d=0.02{fade_out}{hp_part},"
+                            f"volume={gain_db:.1f}dB,adelay={delay_ms}|{delay_ms}[{lbl}]"
+                        )
+                    mix_labels.append(f"[{lbl}]")
+
+                filters.append(
+                    f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0,"
+                    f"alimiter=limit=0.84,aresample=48000,aformat=channel_layouts=stereo[a_out]"
+                )
+            else:
+                filters.append("[a_norm]anull[a_out]")
+        else:
+            filters.append(
+                f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}[a_out]"
+            )
+
+        filter_script = tmp_dir / "filters.txt"
+        filter_script.write_text(";\n".join(filters), encoding="utf-8")
+
+        cmd.extend(
+            [
+                "-/filter_complex",
+                str(filter_script),
+                "-map",
+                "[v_out]",
+                "-map",
+                "[a_out]",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "medium",
+                "-crf",
+                "18",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-movflags",
+                "+faststart",
+                "-t",
+                f"{total_dur:.3f}",
+                str(out_path),
+            ]
+        )
+
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            print(res.stderr, file=sys.stderr)
+            sys.exit(f"FFmpeg render failed with exit code {res.returncode}")
+
+    if args.verify_frames:
+        vdir = Path(args.verify_frames).expanduser().resolve()
+        vdir.mkdir(parents=True, exist_ok=True)
+        stamps = [min(0.5, total_dur * 0.2), total_dur * 0.5, max(0.0, total_dur - 0.5)]
+        for i, ts in enumerate(stamps):
+            frame_out = vdir / f"{out_path.stem}_frame_{i + 1}.png"
+            subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-ss",
+                    f"{ts:.3f}",
+                    "-i",
+                    str(out_path),
+                    "-frames:v",
+                    "1",
+                    str(frame_out),
+                ],
+                capture_output=True,
+                check=True,
+            )
+
+    print(f"Rendered: {out_path} ({total_dur:.2f}s)")
+
+
+if __name__ == "__main__":
+    main()
