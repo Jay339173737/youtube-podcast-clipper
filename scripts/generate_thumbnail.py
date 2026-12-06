@@ -122,11 +122,11 @@ def apply_bw_emerald_red_grade(canvas: Image.Image, frame_top_y: int) -> Image.I
     glow_top = max(float(frame_top_y) + 40.0, 620.0)
     y_gate = np.clip((yy - glow_top) / 220.0, 0.0, 1.0)
 
-    # 1. Deep emerald-teal atmospheric glow left-of-center behind speaker
-    d_em = np.sqrt(((xx - 260.0) / 620.0) ** 2 + ((yy - 1220.0) / 560.0) ** 2)
-    em_radial = np.clip(1.0 - d_em, 0.0, 1.0) ** 1.65
-    em_mask = em_radial * y_gate * (1.0 - 0.55 * toned) * 0.72
-    em_col = np.array([6.0 / 255.0, 118.0 / 255.0, 88.0 / 255.0], dtype=np.float32)
+    # 1. Deep emerald-teal atmospheric glow behind speaker (keeps facial highlights clean B&W)
+    d_em = np.sqrt(((xx - 165.0) / 560.0) ** 2 + ((yy - 1040.0) / 500.0) ** 2)
+    em_radial = np.clip(1.0 - d_em, 0.0, 1.0) ** 1.75
+    em_mask = em_radial * y_gate * (1.0 - 0.72 * toned) * 0.78
+    em_col = np.array([6.0 / 255.0, 128.0 / 255.0, 96.0 / 255.0], dtype=np.float32)
     rgb = 1.0 - (1.0 - rgb) * (1.0 - em_mask[:, :, None] * em_col[None, None, :])
 
     # 2. Vertical neon red studio tube on far right edge + crimson spill
