@@ -73,22 +73,36 @@ def clamp_f(v: float, lo: float, hi: float) -> float:
 def load_words_from_whisper(json_path: Path, cuts_path: Path | None, slice_offset: float) -> list[dict]:
     data = json.loads(json_path.read_text(encoding="utf-8-sig"))
     cuts = json.loads(cuts_path.read_text(encoding="utf-8-sig")) if cuts_path else None
-    words: list[dict] = []
+    raw_words: list[dict] = []
     for seg in data.get("segments", []):
         for w in seg.get("words", []):
             txt = str(w.get("word", "")).strip()
             if not txt:
                 continue
             st = float(w["start"]) + slice_offset
-            en = float(w["end"]) + slice_offset
-            if cuts:
-                rm = remap_time(st, cuts)
-                if rm is None:
-                    continue
-                dur = max(0.05, en - st)
-                st = rm
-                en = rm + dur
-            words.append({"w": txt, "start": st, "end": max(en, st + 0.05)})
+            en = max(float(w["end"]) + slice_offset, st + 0.05)
+            raw_words.append({"w": txt, "st": st, "en": en})
+
+    if not cuts:
+        return [{"w": w["w"], "start": w["st"], "end": w["en"]} for w in raw_words]
+
+    # Iterate cut-by-cut in cuts.json story order so rearranged non-linear edits sync cleanly.
+    words: list[dict] = []
+    used: set[int] = set()
+    acc = 0.0
+    for c in cuts:
+        c_st, c_en = float(c["start"]), float(c["end"])
+        c_dur = max(0.0, c_en - c_st)
+        for idx, w in enumerate(raw_words):
+            if idx in used:
+                continue
+            mid = 0.5 * (w["st"] + w["en"])
+            if (c_st - 0.02) <= mid <= (c_en + 0.02):
+                used.add(idx)
+                rm_st = acc + clamp_f(w["st"] - c_st, 0.0, c_dur)
+                rm_en = acc + clamp_f(w["en"] - c_st, 0.0, c_dur)
+                words.append({"w": w["w"], "start": rm_st, "end": max(rm_en, rm_st + 0.05)})
+        acc += c_dur
     return words
 
 

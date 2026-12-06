@@ -6,9 +6,10 @@ description: >-
   processing newly dropped podcast folders, ALWAYS asks which podcast brand profile to render for
   first (from gitignored local_brand.json) and checks for a campaign brief before editing,
   enforcing brand templates (Dark-Cinema Editorial vs. Red & Black Editorial Layout) and campaign
-  compliance rules (watermarks, hashtags, no-AI-footage restrictions), then covers live YouTube
-  trend and top-creator research, transcription and viral moment scoring, B-roll and minimal modern
-  motion graphics design, and rendering to vertical Shorts or editable CapCut drafts.
+  compliance rules (watermarks, hashtags, no-AI-footage restrictions), then applies intelligent
+  story-driven meaning-based cutting and non-linear narrative reconstruction (Hook -> Context ->
+  Development -> Payoff) across ALL configured brands alongside live YouTube trend research,
+  transcription, kinetic typography, and rendering to vertical Shorts or editable CapCut drafts.
 ---
 
 # YouTube Podcast Clipper
@@ -22,7 +23,7 @@ End-to-end workflow for turning a raw long-form podcast into high-retention YouT
 0. **Brand Selection & Campaign Brief Check (Mandatory First Step)** — Always ask which **podcast brand** from `local_brand.json` you are posting for first (unless explicitly specified), then ask if there is a campaign brief (or organic post) and lock in compliance rules before doing anything else.
 1. **Live Trend & Niche Audit** — Check current YouTube Shorts & creator packaging trends for the episode's topic.
 2. **Transcribe & Detect Silences** — Run [transcribe_podcast.py](./scripts/transcribe_podcast.py) to get word-timed Whisper transcripts and dead-air timestamps.
-3. **Score & Select Viral Clips** — Apply the 25-point rubric in [trends-and-creator-playbooks.md](./references/trends-and-creator-playbooks.md) and write 2-line editorial hooks.
+3. **Score Clips, Reconstruct Story & Write Editorial Hooks** — Apply [story-driven-editing.md](./references/story-driven-editing.md) (mandatory for **every brand**: meaning-based cutting, non-linear Connect-the-Dots narrative flow, `HOOK → CONTEXT → DEVELOPMENT → PAYOFF`) and the 25-point rubric in [trends-and-creator-playbooks.md](./references/trends-and-creator-playbooks.md), saving `<work-dir>\clip_0X_story_plan.md` before rendering.
 4. **Plan Clean Framing, `text_stack` Typography & Subtle Audio** — Design crisp mixed-font stacked phrases (`render_text_stack.py`, `broll=off` by default unless explicitly requested), rock-solid speaker framing, and clean `-14 LUFS` voice + `-24 LUFS` music per [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md), honoring all campaign rules.
 5. **Render Clips (or Clone CapCut Drafts)** — Render locked `1080×1920` base MP4s with [render_podcast_clip.py](./scripts/render_podcast_clip.py) then apply clean stacked typography via [render_text_stack.py](./scripts/render_text_stack.py) (or clone into `E:\CAPCUT_DRAFTS\CapCut Drafts\` per [capcut-preset-1204.md](./references/capcut-preset-1204.md)).
 6. **Visual, Framing, Audio & Compliance QA Gate** — Inspect contact sheets via `read_file` to verify clean speaker centering, sharp legible mixed-font text stacks, zero logo leaks, A/V sync, and audio loudness before delivering.
@@ -114,11 +115,12 @@ Use `--model small` or `turbo` if speech is fast or accented. Review only the co
 
 ---
 
-## Stage 3: Score Clips & Write Editorial Hooks
+## Stage 3: Score Clips, Reconstruct Story & Write Editorial Hooks
 
-From `transcript_segments.txt`, shortlist **5–10 candidate clips** (`22–58s` for YouTube Shorts; `3–8 min` if user also asks for standalone horizontal clips) scoring **18+ / 25** on the rubric in [trends-and-creator-playbooks.md](./references/trends-and-creator-playbooks.md):
-- Start mid-tension on a falling/clean opening word (never *"Welcome back"*).
-- Trim dead air (`>0.45s`) using `--cuts-json` (`[{"start": ..., "end": ...}, ...]`) while preserving natural `0.1s` micro-breaths and laughs.
+Read [story-driven-editing.md](./references/story-driven-editing.md) and apply its **Intelligent Story-Driven Video Editor** workflow to **every configured brand** (both Dark-Cinema Editorial and Red & Black Editorial). From `transcript_segments.txt` and `silences.json`, shortlist **5–10 candidate clips** (`22–58s` for YouTube Shorts; `3–8 min` if user also asks for standalone horizontal clips) scoring **18+ / 25** on [trends-and-creator-playbooks.md](./references/trends-and-creator-playbooks.md):
+- **Think Like a Storyteller, Not a Silence Remover:** Understand the full conversation first. Cut filler, repetition, stutters, tangents, and dead air—and rearrange non-linear segments via `--cuts-json` (`[{"start": ..., "end": ...}, ...]`) when connecting related thoughts (`HOOK → CONTEXT → DEVELOPMENT → PAYOFF`) creates a stronger narrative without distorting original meaning or creating jarring audio jumps.
+- **Keep Natural Human Cadence:** Preserve crisp `0.1s` micro-breaths and genuine emotional pauses; never rewrite or invent spoken words.
+- **Save Story Edit Plan (`<work-dir>\clip_0X_story_plan.md`):** Before rendering, document **A. Final Story**, **B. Editing Timeline** (exact source timestamps + removed/stitched phrases), **C. Editing Reason**, **D. Emotional Direction**, and **E. Final 5-Point Quality Check** (makes sense, sounds natural, meaning preserved, zero fluff, satisfying payoff).
 - Write a crisp **2-line hook** (`~45–65 chars` total) that opens a curiosity loop without spoiling the payoff.
 - **Campaign KPI weighting:** When a brief sets an engagement-rate minimum (e.g., `≥ 0.8%` likes + comments), prioritize polarizing/contrarian claims, relatable confessions, and save-worthy frameworks that spark discussion.
 
@@ -194,6 +196,7 @@ Before presenting finished clips to the user:
    - 2-line hook text uses the bundled clean `TikTokSans-Medium.ttf` standard (`x=88`, `~56–58px` auto-fit, airy `1.46×` line pitch, `#FFFFFF`, zero heavy bold fallback) and fits comfortably inside horizontal margins.
    - Video stays cleanly masked inside `roundCorner: 0.18`, speaker remains rock-solid centered, and zero corner source logos leak in.
    - Mixed-font text stacks sit cleanly at speaker chest/mic height (clear of face/mouth/eyes), white tight-tracked sans + golden `#F5B82E` brush script render sharply with soft shadows and zero letter clipping, and zero AI-slop clutter was added.
+   - **Story Quality Check:** Confirm all 5 checks from [story-driven-editing.md](./references/story-driven-editing.md) pass (`clip_0X_story_plan.md`): makes complete sense, speech sounds natural across every stitch, original meaning is preserved, zero fluff remains, and the ending delivers a satisfying payoff.
    - **Campaign Compliance Audit:** If a brief applies, verify watermark/no-logo rules on every frame, zero banned AI footage was included, and `post_captions.txt` contains every required hashtag, credit, and CTA.
    - **Opt-In B-Roll Check (only if `broll` was enabled):** Confirm no B-roll feels static/dead and every B-roll scene has motivated audio.
    - **Thumbnails Check:** Inspect a contact sheet of `<output-dir>\thumbnails\clip_0X_thumb.png` via `read_file` to verify `1080×1920`, sharp monochrome + emerald/red rim aesthetic, clean `#000000` top fade, and crisp lowercase `Poppins ExtraBold` topic text sitting cleanly above the speaker's face.
@@ -231,7 +234,7 @@ Cross-check the **Stage 0 Campaign Compliance Checklist** before writing any pos
 - **Engagement-rate booster:** Lead each caption with a punchy **hook caption** (1–2 lines that amplify curiosity without spoiling the punchline) followed by a **1-line comment-trigger question** designed to push likes + comments above campaign minimums (e.g., `≥ 0.8%`).
 
 **Required Output Format (Do BOTH):**
-1. Save all captions to `<output-dir>\post_captions.txt`.
+1. Save all captions to `<output-dir>\post_captions.txt` (and keep each clip's `<work-dir>\clip_0X_story_plan.md` available for review if asked).
 2. **Paste the copy-ready Title, Hook Caption, Credit/CTA, and Required Hashtags for every rendered clip directly inside your final chat response** (in clean copyable blocks) so the user can post immediately without opening extra files.
 
 **Pre-Delivery Self-Check:** Confirm every required hashtag, credit, and platform CTA from the Stage 0 brief appears in **every single clip's** caption before sending.
