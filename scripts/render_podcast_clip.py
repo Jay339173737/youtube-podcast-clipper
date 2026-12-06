@@ -1026,17 +1026,7 @@ def main() -> None:
             bar_bot = hook_y + (len(hook_lines) - 1) * line_pitch + hook_size - 2
             bar_h = max(32, bar_bot - bar_top)
             filters.append(
-                f"[{cur_stage}]"
-                f"drawbox=x=64:y={bar_top}:w=6:h={bar_h}:color=0xE51923:t=fill,"
-                f"drawbox=x=32:y=567:w=36:h=5:color=0xE51923:t=fill,"
-                f"drawbox=x=32:y=567:w=5:h=36:color=0xE51923:t=fill,"
-                f"drawbox=x=1012:y=567:w=36:h=5:color=0xE51923:t=fill,"
-                f"drawbox=x=1043:y=567:w=5:h=36:color=0xE51923:t=fill,"
-                f"drawbox=x=32:y=1598:w=36:h=5:color=0xE51923:t=fill,"
-                f"drawbox=x=32:y=1567:w=5:h=36:color=0xE51923:t=fill,"
-                f"drawbox=x=1012:y=1598:w=36:h=5:color=0xE51923:t=fill,"
-                f"drawbox=x=1043:y=1567:w=5:h=36:color=0xE51923:t=fill,"
-                f"drawbox=x=492:y=1628:w=96:h=4:color=0x990F17:t=fill[stage_red_frame]"
+                f"[{cur_stage}]drawbox=x=64:y={bar_top}:w=6:h={bar_h}:color=0xE51923:t=fill[stage_red_frame]"
             )
             cur_stage = "stage_red_frame"
 
