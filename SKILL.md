@@ -3,11 +3,12 @@ name: youtube-podcast-clipper
 description: >-
   Use this skill when clipping or auto-editing long-form podcasts (such as 1-hour episodes)
   for YouTube Shorts or YouTube video clips. Supports Auto-Inbox mode ('clip inbox') for
-  processing newly dropped podcast folders, always checks for a campaign brief first and enforces
-  campaign compliance rules (watermarks, hashtags, no-AI-footage restrictions), then covers live
-  YouTube trend and top-creator research, transcription and viral moment scoring, B-roll and
-  minimal modern motion graphics design, and rendering to a Dark-Cinema Editorial CapCut 1204/1202 format
-  or editable CapCut drafts.
+  processing newly dropped podcast folders, ALWAYS asks which podcast brand profile to render for
+  first (from gitignored local_brand.json) and checks for a campaign brief before editing,
+  enforcing brand templates (Dark-Cinema Editorial vs. Red & Black Editorial Layout) and campaign
+  compliance rules (watermarks, hashtags, no-AI-footage restrictions), then covers live YouTube
+  trend and top-creator research, transcription and viral moment scoring, B-roll and minimal modern
+  motion graphics design, and rendering to vertical Shorts or editable CapCut drafts.
 ---
 
 # YouTube Podcast Clipper
@@ -18,7 +19,7 @@ End-to-end workflow for turning a raw long-form podcast into high-retention YouT
 
 ## Workflow Overview
 
-0. **Campaign Brief Check (Mandatory First Step)** — Always ask if there is a campaign brief (or organic post) and lock in compliance rules before doing anything else.
+0. **Brand Selection & Campaign Brief Check (Mandatory First Step)** — Always ask which **podcast brand** from `local_brand.json` you are posting for first (unless explicitly specified), then ask if there is a campaign brief (or organic post) and lock in compliance rules before doing anything else.
 1. **Live Trend & Niche Audit** — Check current YouTube Shorts & creator packaging trends for the episode's topic.
 2. **Transcribe & Detect Silences** — Run [transcribe_podcast.py](./scripts/transcribe_podcast.py) to get word-timed Whisper transcripts and dead-air timestamps.
 3. **Score & Select Viral Clips** — Apply the 25-point rubric in [trends-and-creator-playbooks.md](./references/trends-and-creator-playbooks.md) and write 2-line editorial hooks.
@@ -39,9 +40,10 @@ When the user says `"clip inbox"`, `"check for new podcasts"`, or drops a folder
    python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\scan_inbox.py
    ```
 2. For each pending job folder returned:
-    - Auto-detect the video file, `settings.txt` (`clips`, `platform`, `style`, `camera`, `crop_x`/`y`, `safe_left`/`right`, `broll`, `transitions`, `sfx`, `music`, `music_lufs`, `captions`, `profile`), campaign brief (`briefs`), and `watermark` image.
-   - **Stage 0 Compliance Auto-Check:** If a brief file is present, read it and lock in all campaign rules automatically (pause only if the brief mandates a watermark that is missing from the folder). If **no** brief file is present in the folder, ask once: *"No campaign brief found in `<folder>` — is this an organic post, or do you have a brief to attach?"* before rendering.
-   - Run **Stages 1–8** automatically, outputting finished Shorts + `thumbnails\clip_0X_thumb.png` + `post_captions.txt` into `E:\Creatives\VIDEO - HUSTLE\Ai editor\podcast_Shorts\Ready_to_Post\<folder-name>\` and writing `<inbox-folder>\.done.json` with the rendered clip timestamps (so future *"5 more clips"* requests never repeat timestamps).
+    - Auto-detect the video file, `settings.txt` (`brand`, `clips`, `platform`, `style`, `camera`, `crop_x`/`y`, `safe_left`/`right`, `broll`, `transitions`, `sfx`, `music`, `music_lufs`, `captions`, `profile`), campaign brief (`briefs`), and `watermark` image.
+   - **Stage 0A Brand Selection (Always Ask First):** Unless `brand=<slug>` was explicitly set in `settings.txt` (default `brand=ask`) or specified in the user's prompt, list the `available_brands` from `scan_inbox.py` / `local_brand.json` (showing each brand's name and handle) and **ask the user which brand to render for** before starting edits.
+   - **Stage 0B Compliance Auto-Check:** If a brief file is present, read it and lock in all campaign rules automatically (pause only if the brief mandates a watermark that is missing from the folder). If **no** brief file is present in the folder, ask once (together with Stage 0A): *"No campaign brief found in `<folder>` — is this an organic post, or do you have a brief to attach?"* before rendering.
+   - Run **Stages 1–8** automatically using `--brand <selected-brand-id>`, outputting finished Shorts + `thumbnails\clip_0X_thumb.png` + `post_captions.txt` into `E:\Creatives\VIDEO - HUSTLE\Ai editor\podcast_Shorts\Ready_to_Post\<output_subdir>\<folder-name>\` (when `output_subdir` is configured on the selected brand, keeping brands cleanly separated) and writing `<inbox-folder>\.done.json` with the rendered clip timestamps (so future *"5 more clips"* requests never repeat timestamps).
    - Print all Stage 8 copy-ready Titles, Hook Captions, Credits/CTAs, Required Hashtags, and the Ready-to-Post summary block (including the thumbnails) directly in chat.
 
 ---
@@ -52,6 +54,7 @@ Specify any of these controls in `<inbox-folder>\settings.txt` or in chat to ste
 
 | Control | Options *(Default in Bold)* | CLI / Effect |
 | --- | --- | --- |
+| `brand` | **`ask`**, `<brand-id>` from `local_brand.json` | `--brand` on `render_podcast_clip.py` & `generate_thumbnail.py` (sets handle, avatar, template, thumbnail grade, and output folder) |
 | `style` | **`text_stack`**, `dark_cinema`, `kinetic_editorial`, `campaign_strict` | Speaker-first Pinterest mixed-font text stacking (`render_text_stack.py`) vs. opt-in Garamond wall overlays / Premiere dark-grid plates |
 | `camera` | `locked`, `slow_push`, **`punch_cuts`**, `track_face` | `render_podcast_clip.py --camera-mode`. Keep **`punch_cuts`** or **`slow_push`** on tripod studio podcasts; use `track_face` *only* if speaker walks |
 | `crop_x` / `crop_y` | **`auto`** (`0.50`..`0.65`) / **`0.48`** | `--crop-x` / `--crop-y` focal anchor measured from 1 raw source frame |
@@ -65,9 +68,16 @@ Specify any of these controls in `<inbox-folder>\settings.txt` or in chat to ste
 
 ---
 
-## Stage 0: Campaign Brief Check (Always Ask First)
+## Stage 0: Brand Selection & Campaign Brief Check (Mandatory First Step)
 
-Before researching, transcribing, or planning edits, **always ask the user**:
+### Stage 0A — Always Ask Which Brand First
+Every time this skill is triggered—even if you are only clipping one episode—read gitignored `local_brand.json` (or `scan_inbox.py`'s `available_brands`) and **ask the user first which brand they are posting for** (unless they already named the brand in their request or locked `brand=<slug>` in `settings.txt`):
+> *"Which podcast brand are we creating this for?"* *(List every configured brand name & handle from `local_brand.json`.)*
+
+Lock in the selected brand's `--brand <brand-id>` (which automatically sets its handle, avatar, visual template such as `dark_cinema` vs. `red_editorial`, thumbnail grade, and `Ready_to_Post\<output_subdir>` folder so brands never get mixed up).
+
+### Stage 0B — Campaign Brief Check
+Before researching, transcribing, or planning edits, **also ask the user**:
 > *"Do you have a campaign brief (PDF, text, or payout rules) for this podcast, or is it an organic post?"*
 
 When a campaign brief is provided, extract and lock in a **Campaign Compliance Checklist**:
@@ -133,10 +143,11 @@ Read [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md)
 
 ## Stage 5: Render Clips (`text_stack` Default Format)
 
-First render the clean captionless base MP4 via [render_podcast_clip.py](./scripts/render_podcast_clip.py) (auto-reading your private handle from gitignored `local_brand.json`; add `--no-profile` only when asked, and omit `--watermark` when a campaign brief bans logos; pass `--broll-json` only if explicitly including 1–2 short logo-free real stock B-roll cuts):
+First render the clean captionless base MP4 via [render_podcast_clip.py](./scripts/render_podcast_clip.py) passing `--brand <selected-brand-id>` (which auto-loads handle, avatar, badge/anchor style, hook style, and frame template from gitignored `local_brand.json`; add `--no-profile` only when asked, and omit `--watermark` when a campaign brief bans logos; pass `--broll-json` only if explicitly including 1–2 short logo-free real stock B-roll cuts):
 
 ```powershell
 python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\render_podcast_clip.py `
+  --brand <selected-brand-id> `
   --input "<path-to-podcast.mp4>" `
   --cuts-json "<work-dir>\clip_01_cuts.json" `
   --hook "line one hook here\nline two hook here" `
@@ -195,12 +206,12 @@ Before presenting finished clips to the user:
 Run this stage alongside/after Stage 6 QA unless the user explicitly asks to skip thumbnails:
 
 1. **Extract One Distinct Real Frame Per Clip:** From each rendered clip's actual `cuts.json` source footage, extract an expressive `16:9` close-up/medium frame of the speaker (`thumb_raw_clip_01.png`, `thumb_raw_clip_02.png`, ...) with a **different pose, expression, or hand gesture per clip**—preserving **the video's real studio setting** (real chair, backdrop, mic). **NEVER** reuse one identical picture across all clips and **never** replace the real studio room with an AI-invented background unless explicitly requested.
-2. **Apply Signature Colors & Topic Headline Per Clip:** Pass each clip's unique raw frame directly into [generate_thumbnail.py](./scripts/generate_thumbnail.py) with `--grade-bw` (high-contrast Leica monochrome + deep `#064E3B` emerald-teal atmospheric glow + vertical neon red right rim light + smooth pure-`#000000` top fade + inverted `Poppins ExtraBold` 2-line lowercase topic headline, styled after [thumbnail_style_ref.jpg](./assets/thumbnail_style_ref.jpg)):
+2. **Apply Signature Brand Colors & Topic Headline Per Clip:** Pass `--brand <selected-brand-id>` and each clip's unique raw frame into [generate_thumbnail.py](./scripts/generate_thumbnail.py) (automatically choosing the brand's `thumbnail_grade` from `local_brand.json`—e.g. `bw_emerald_red` for legacy vs. `bw_crimson_editorial` for red editorial—with `--grade-bw` available as an explicit override):
    ```powershell
    python C:\Users\jayro\.gemini\config\skills\youtube-podcast-clipper\scripts\generate_thumbnail.py `
+     --brand <selected-brand-id> `
      --portrait "<work-dir>\thumb_raw_clip_03.png" `
      --topic "the cost\nof fame" `
-     --grade-bw `
      --crop-x 0.50 `
      --output "<output-dir>\thumbnails\clip_03_thumb.png"
    ```

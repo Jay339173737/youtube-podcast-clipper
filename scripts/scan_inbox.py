@@ -7,6 +7,9 @@ import argparse
 import json
 from pathlib import Path
 
+from brand_profiles import list_brands, load_brand_config
+
+SKILL_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INBOX = r"E:\Creatives\VIDEO - HUSTLE\Ai editor\podcast_Shorts\Inbox - Copy"
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".webm", ".m4v"}
 BRIEF_EXTS = {".pdf", ".txt", ".md", ".docx"}
@@ -14,6 +17,7 @@ IGNORED_TXT = {"settings.txt", "how_to_use.txt"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 DEFAULT_SETTINGS = {
+    "brand": "ask",               # ask (always ask first) | brand id from local_brand.json
     "clips": "5",
     "platform": "youtube",
     "style": "text_stack",        # text_stack (default) | dark_cinema | kinetic_editorial | campaign_strict
@@ -117,8 +121,11 @@ def main() -> None:
             if args.include_done or not job["already_processed"]:
                 jobs.append(job)
 
+    brand_cfg = load_brand_config(SKILL_ROOT)
     payload = {
         "inbox": str(inbox),
+        "default_brand": str(brand_cfg.get("default_brand") or "ask"),
+        "available_brands": list_brands(SKILL_ROOT),
         "pending_count": sum(1 for j in jobs if not j["already_processed"]),
         "returned_count": len(jobs),
         "jobs": jobs,

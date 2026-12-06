@@ -47,20 +47,29 @@ try {
             exit 1
         }
 
-        # Pre-commit leak guard: prevent private handle in local_brand.json from being staged
+        # Pre-commit leak guard: prevent any private handle in local_brand.json from being staged
         $brandFile = Join-Path $repoRoot "local_brand.json"
         if (Test-Path $brandFile) {
             try {
                 $brandCfg = Get-Content $brandFile -Raw | ConvertFrom-Json
+                $handlesToCheck = New-Object System.Collections.Generic.List[string]
                 if ($brandCfg.handle) {
-                    $needle = ($brandCfg.handle -replace '^@', '').Trim()
-                    if ($needle.Length -ge 3) {
-                        $stagedDiff = & git diff --cached
-                        if ($stagedDiff -match [regex]::Escape($needle)) {
-                            & git reset HEAD | Out-Null
-                            Write-Error "ABORTED: Private handle '$($brandCfg.handle)' detected in staged diff. Remove it before committing."
-                            exit 1
+                    $handlesToCheck.Add([string]$brandCfg.handle)
+                }
+                if ($brandCfg.brands) {
+                    foreach ($prop in $brandCfg.brands.PSObject.Properties) {
+                        if ($prop.Value -and $prop.Value.handle) {
+                            $handlesToCheck.Add([string]$prop.Value.handle)
                         }
+                    }
+                }
+                $stagedDiff = & git diff --cached
+                foreach ($rawHandle in ($handlesToCheck | Select-Object -Unique)) {
+                    $needle = ($rawHandle -replace '^@', '').Trim()
+                    if ($needle.Length -ge 3 -and ($stagedDiff -match [regex]::Escape($needle))) {
+                        & git reset HEAD | Out-Null
+                        Write-Error "ABORTED: Private handle '$rawHandle' detected in staged diff. Remove it before committing."
+                        exit 1
                     }
                 }
             } catch { }

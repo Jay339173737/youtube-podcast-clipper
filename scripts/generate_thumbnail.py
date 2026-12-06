@@ -10,6 +10,10 @@ import sys
 import textwrap
 from pathlib import Path
 
+from brand_profiles import resolve_brand
+
+SKILL_ROOT = Path(__file__).resolve().parent.parent
+
 
 def _find_py314() -> str | None:
     local = os.environ.get("LOCALAPPDATA", "")
@@ -150,6 +154,48 @@ def apply_bw_emerald_red_grade(canvas: Image.Image, frame_top_y: int) -> Image.I
     return Image.fromarray((rgb * 255.0).round().astype(np.uint8), "RGB")
 
 
+def apply_bw_crimson_editorial_grade(canvas: Image.Image, frame_top_y: int) -> Image.Image:
+    """Apply high-contrast Leica monochrome + deep crimson glow + crimson right rim light."""
+    gray = canvas.convert("L").filter(ImageFilter.UnsharpMask(radius=1.6, percent=55, threshold=3))
+    luma = np.asarray(gray, dtype=np.float32) / 255.0
+
+    xp = np.array([0.0, 0.16, 0.48, 0.80, 1.0], dtype=np.float32)
+    fp = np.array([0.0, 0.06, 0.46, 0.90, 1.0], dtype=np.float32)
+    toned = np.interp(luma, xp, fp)
+    rgb = np.repeat(toned[:, :, None], 3, axis=2)
+
+    yy, xx = np.mgrid[0:CANVAS_H, 0:CANVAS_W].astype(np.float32)
+    glow_top = max(float(frame_top_y) + 40.0, 620.0)
+    y_gate = np.clip((yy - glow_top) / 220.0, 0.0, 1.0)
+
+    # 1. Deep studio crimson atmospheric glow behind speaker
+    d_cr = np.sqrt(((xx - 120.0) / 500.0) ** 2 + ((yy - 1180.0) / 460.0) ** 2)
+    cr_radial = np.clip(1.0 - d_cr, 0.0, 1.0) ** 1.75
+    cr_mask = cr_radial * y_gate * (1.0 - 0.72 * toned) * 0.72
+    cr_col = np.array([153.0 / 255.0, 15.0 / 255.0, 23.0 / 255.0], dtype=np.float32)
+    rgb = 1.0 - (1.0 - rgb) * (1.0 - cr_mask[:, :, None] * cr_col[None, None, :])
+
+    # 2. Vertical vibrant crimson studio rim light on right edge
+    tube_vert = np.clip((yy - 660.0) / 140.0, 0.0, 1.0) * np.clip((1880.0 - yy) / 120.0, 0.0, 1.0)
+    spill = np.exp(-((CANVAS_W - 1.0 - xx) / 95.0) ** 2) * tube_vert * 0.52
+    core_wide = np.exp(-((CANVAS_W - 1.0 - xx) / 20.0) ** 2) * tube_vert * 0.92
+    core_hot = np.exp(-((CANVAS_W - 1.0 - xx) / 6.5) ** 2) * tube_vert * 0.95
+
+    red_spill_col = np.array([229.0 / 255.0, 25.0 / 255.0, 35.0 / 255.0], dtype=np.float32)
+    red_core_col = np.array([1.0, 200.0 / 255.0, 204.0 / 255.0], dtype=np.float32)
+    rgb = 1.0 - (1.0 - rgb) * (1.0 - (spill[:, :, None] + core_wide[:, :, None] * 0.65) * red_spill_col)
+    rgb = np.clip(rgb + core_hot[:, :, None] * red_core_col * 0.76, 0.0, 1.0)
+
+    # 3. Subtle bottom/left edge vignette for depth
+    vx = (xx - CANVAS_W * 0.52) / (CANVAS_W * 0.56)
+    vy = (yy - CANVAS_H * 0.58) / (CANVAS_H * 0.52)
+    vr = np.sqrt(vx * vx + vy * vy)
+    vig = 1.0 - np.clip((vr - 0.72) / 0.55, 0.0, 1.0) ** 1.8 * 0.28
+    rgb = np.clip(rgb * vig[:, :, None], 0.0, 1.0)
+
+    return Image.fromarray((rgb * 255.0).round().astype(np.uint8), "RGB")
+
+
 def apply_color_moody_grade(canvas: Image.Image) -> Image.Image:
     """Apply moody editorial contrast preserving real studio colors."""
     arr = np.asarray(canvas, dtype=np.float32) / 255.0
@@ -210,9 +256,68 @@ def draw_topic_headline(
     return Image.alpha_composite(rgba, overlay).convert("RGB")
 
 
+def draw_crimson_editorial_overlay(
+    canvas: Image.Image,
+    lines: list[str],
+    font_path: Path,
+    fsize: int,
+    text_y: int,
+) -> Image.Image:
+    """Draw crimson corner crop marks, accent bar, and white/crimson 2-line layout headline."""
+    font = ImageFont.truetype(str(font_path), int(fsize))
+    line_step = int(round(fsize * 1.12))
+
+    rgba = canvas.convert("RGBA")
+    overlay = Image.new("RGBA", (CANVAS_W, CANVAS_H), (0, 0, 0, 0))
+    odraw = ImageDraw.Draw(overlay)
+
+    # Soft drop shadow behind headline
+    for idx, line in enumerate(lines):
+        ly = int(text_y) + idx * line_step
+        odraw.text((112, ly + 5), line, font=font, fill=(0, 0, 0, 130))
+    overlay = overlay.filter(ImageFilter.GaussianBlur(radius=4))
+
+    tdraw = ImageDraw.Draw(overlay)
+    crimson = (229, 25, 35, 255)
+    crisp_white = (245, 245, 247, 255)
+
+    # Four crimson artboard crop-mark corner brackets (6px thick, 48px arms)
+    t = 6
+    arm = 48
+    # Top-left (48, 48)
+    tdraw.rectangle([48, 48, 48 + arm, 48 + t], fill=crimson)
+    tdraw.rectangle([48, 48, 48 + t, 48 + arm], fill=crimson)
+    # Top-right (1032, 48)
+    tdraw.rectangle([1032 - arm, 48, 1032, 48 + t], fill=crimson)
+    tdraw.rectangle([1032 - t, 48, 1032, 48 + arm], fill=crimson)
+    # Bottom-left (48, 1872)
+    tdraw.rectangle([48, 1872 - t, 48 + arm, 1872], fill=crimson)
+    tdraw.rectangle([48, 1872 - arm, 48 + t, 1872], fill=crimson)
+    # Bottom-right (1032, 1872)
+    tdraw.rectangle([1032 - arm, 1872 - t, 1032, 1872], fill=crimson)
+    tdraw.rectangle([1032 - t, 1872 - arm, 1032, 1872], fill=crimson)
+
+    # Crimson editorial accent bar above headline
+    bar_y = max(72, int(text_y) - 26)
+    tdraw.rectangle([112, bar_y, 112 + 88, bar_y + 6], fill=crimson)
+
+    # Line 1 in crisp white, Line 2 in vibrant crimson
+    for idx, line in enumerate(lines):
+        ly = int(text_y) + idx * line_step
+        col = crisp_white if idx == 0 else crimson
+        tdraw.text((112, ly), line, font=font, fill=col)
+
+    return Image.alpha_composite(rgba, overlay).convert("RGB")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Render a 1080x1920 Topic + Face vertical podcast thumbnail."
+    )
+    parser.add_argument(
+        "--brand",
+        default=None,
+        help="Brand profile ID from local_brand.json (sets default thumbnail grade).",
     )
     parser.add_argument("--portrait", required=True, help="Input frame or portrait image path.")
     parser.add_argument("--topic", required=True, help="1-2 line topic text (use \\n for break).")
@@ -230,9 +335,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--grade-mode",
-        choices=["none", "bw_emerald_red", "color_moody"],
-        default="none",
-        help="Thumbnail color grade preset. Default: none.",
+        choices=["none", "bw_emerald_red", "bw_crimson_editorial", "color_moody"],
+        default=None,
+        help="Thumbnail color grade preset. Defaults to the selected brand's thumbnail_grade or 'none'.",
     )
     parser.add_argument(
         "--crop-x",
@@ -280,14 +385,31 @@ def main() -> None:
     src_img = Image.open(portrait_path).convert("RGB")
     canvas, frame_top_y = compose_base_canvas(src_img, args.crop_x, args.frame_height)
 
-    grade_mode = "bw_emerald_red" if args.grade_bw else args.grade_mode
+    if args.grade_bw:
+        grade_mode = "bw_emerald_red"
+    elif args.grade_mode is not None:
+        grade_mode = args.grade_mode
+    elif args.brand:
+        try:
+            brand = resolve_brand(SKILL_ROOT, args.brand)
+        except ValueError as exc:
+            sys.exit(f"Error: {exc}")
+        grade_mode = brand["thumbnail_grade"]
+    else:
+        grade_mode = "none"
+
     if grade_mode == "bw_emerald_red":
         canvas = apply_bw_emerald_red_grade(canvas, frame_top_y)
+    elif grade_mode == "bw_crimson_editorial":
+        canvas = apply_bw_crimson_editorial_grade(canvas, frame_top_y)
     elif grade_mode == "color_moody":
         canvas = apply_color_moody_grade(canvas)
 
     canvas = apply_top_black_fade(canvas, frame_top_y, args.top_fade_end)
-    canvas = draw_topic_headline(canvas, lines, font_path, fsize, args.text_y, args.blend)
+    if grade_mode == "bw_crimson_editorial":
+        canvas = draw_crimson_editorial_overlay(canvas, lines, font_path, fsize, args.text_y)
+    else:
+        canvas = draw_topic_headline(canvas, lines, font_path, fsize, args.text_y, args.blend)
     canvas.save(out_path, quality=95)
     print(f"Rendered thumbnail: {out_path} ({CANVAS_W}x{CANVAS_H}, grade={grade_mode})")
 

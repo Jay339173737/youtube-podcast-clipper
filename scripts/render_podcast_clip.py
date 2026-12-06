@@ -12,6 +12,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from brand_profiles import resolve_brand
+
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_FONTS = SKILL_ROOT / "assets" / "fonts"
 _LOCAL_APPDATA = Path(os.environ.get("LOCALAPPDATA", r"C:\Users\jayro\AppData\Local"))
@@ -510,31 +512,20 @@ def add_graphic_filters(
     return cur
 
 
-def load_local_brand() -> dict[str, str]:
-    """Load optional gitignored local_brand.json (handle/avatar/badge) from skill root."""
-    cfg_path = Path(__file__).resolve().parent.parent / "local_brand.json"
-    if cfg_path.exists():
-        try:
-            data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
-            if isinstance(data, dict):
-                return {str(k): str(v) for k, v in data.items() if v}
-        except (OSError, json.JSONDecodeError):
-            pass
-    return {}
-
-
 def main() -> None:
-    local_brand = load_local_brand()
-    default_handle = (
-        os.environ.get("PODCAST_CLIPPER_HANDLE")
-        or local_brand.get("handle")
-        or "@YourChannel"
-    )
-    default_avatar = local_brand.get("avatar") or DEFAULT_AVATAR
-    default_badge = local_brand.get("badge") or DEFAULT_BADGE
-
     parser = argparse.ArgumentParser(
         description="Render a vertical CapCut-1204 style dark-cinema podcast clip via FFmpeg."
+    )
+    parser.add_argument(
+        "--brand",
+        default=None,
+        help="Brand profile ID from local_brand.json (e.g., legacy or a custom red_editorial brand).",
+    )
+    parser.add_argument(
+        "--template",
+        choices=["dark_cinema", "red_editorial"],
+        default=None,
+        help="Visual frame template override. Defaults to the selected brand's template.",
     )
     parser.add_argument("--input", required=True, help="Source podcast video path.")
     parser.add_argument("--start", default=None, help="Clip start time (sec or HH:MM:SS).")
@@ -548,7 +539,7 @@ def main() -> None:
     parser.add_argument(
         "--hook-style",
         choices=["clean", "punch"],
-        default="clean",
+        default=None,
         help="On-screen hook style: 'clean' (Medium white) or 'punch' (soft setup + SemiBold white line 2).",
     )
     parser.add_argument(
@@ -558,14 +549,14 @@ def main() -> None:
         help="Optional hook font size override in px (0 = auto-fit from 58px down to 44px).",
     )
     parser.add_argument("--output", required=True, help="Output MP4 file path.")
-    parser.add_argument("--handle", default=default_handle, help="Header handle text.")
+    parser.add_argument("--handle", default=None, help="Header handle text.")
     parser.add_argument(
         "--no-profile",
         action="store_true",
         help="Omit avatar, handle, and verified badge (keep only 2-line hook above video).",
     )
-    parser.add_argument("--avatar", default=default_avatar, help="Avatar image path.")
-    parser.add_argument("--badge", default=default_badge, help="Verified badge path.")
+    parser.add_argument("--avatar", default=None, help="Avatar image path.")
+    parser.add_argument("--badge", default=None, help="Verified badge path.")
     parser.add_argument("--font", default=DEFAULT_FONT, help="TTF font path.")
     parser.add_argument("--broll-json", default=None, help="Optional B-roll cutaways JSON.")
     parser.add_argument("--graphics-json", default=None, help="Optional graphics JSON.")
@@ -672,6 +663,21 @@ def main() -> None:
     parser.add_argument("--verify-frames", default=None, help="Directory for QA PNG frames.")
     args = parser.parse_args()
 
+    try:
+        brand = resolve_brand(SKILL_ROOT, args.brand)
+    except ValueError as exc:
+        sys.exit(f"Error: {exc}")
+
+    template = args.template or brand["template"]
+    handle = (
+        args.handle
+        if args.handle is not None
+        else (brand["handle"] if args.brand else (os.environ.get("PODCAST_CLIPPER_HANDLE") or brand["handle"]))
+    )
+    avatar_val = args.avatar if args.avatar is not None else (brand["avatar"] or DEFAULT_AVATAR)
+    badge_val = args.badge if args.badge is not None else (brand["badge"] or DEFAULT_BADGE)
+    hook_style = args.hook_style if args.hook_style is not None else brand["hook_style"]
+
     ffmpeg_bin = require_bin("ffmpeg")
     ffprobe_bin = require_bin("ffprobe")
 
@@ -687,9 +693,14 @@ def main() -> None:
     hook_size, line_pitch, hook_y = compute_hook_layout(
         hook_lines, args.hook_size, args.no_profile
     )
-    print(f"Hook font: {font_path.name} (size={hook_size}px, style={args.hook_style})")
-    avatar_path = Path(args.avatar).expanduser().resolve()
-    badge_path = Path(args.badge).expanduser().resolve()
+    print(
+        f"Brand: {brand['id']} (template={template}, handle={handle}) | "
+        f"Hook font: {font_path.name} (size={hook_size}px, style={hook_style})"
+    )
+    avatar_path = Path(avatar_val).expanduser().resolve()
+    badge_is_anchor = badge_val.strip().lower() == "crimson_anchor"
+    badge_disabled = badge_val.strip().lower() == "none"
+    badge_path = Path(badge_val).expanduser().resolve() if not (badge_is_anchor or badge_disabled) else None
 
     cuts = load_json_arg(args.cuts_json, list)
     if not cuts:
@@ -734,7 +745,7 @@ def main() -> None:
             lf.write_text(line_txt, encoding="utf-8", newline="\n")
             hook_line_files.append(lf)
         handle_file = tmp_dir / "handle.txt"
-        handle_file.write_text(args.handle, encoding="utf-8", newline="\n")
+        handle_file.write_text(handle, encoding="utf-8", newline="\n")
 
         extra_font_dir: Path | None = None
         if args.sub_fonts_dir:
@@ -762,7 +773,7 @@ def main() -> None:
             input_idx += 1
 
         badge_idx = None
-        if not args.no_profile and badge_path.exists():
+        if not args.no_profile and badge_path is not None and badge_path.exists():
             cmd.extend(["-i", str(badge_path)])
             badge_idx = input_idx
             input_idx += 1
@@ -936,19 +947,21 @@ def main() -> None:
         filters.append(f"[{cur_win}]format=rgba[win_rgba]")
         filters.append("[win_rgba][win_mask]alphamerge[win_rounded]")
 
-        # 4. Black 1080x1920 canvas + rounded video window
+        # 4. Obsidian (#0B0B0D) or pure black canvas + rounded video window
+        canvas_col = "0x0B0B0D" if template == "red_editorial" else "black"
         filters.append(
-            f"color=c=black:s={CANVAS_W}x{CANVAS_H}:r={FPS:.4f}:d={total_dur:.3f}[canvas]"
+            f"color=c={canvas_col}:s={CANVAS_W}x{CANVAS_H}:r={FPS:.4f}:d={total_dur:.3f}[canvas]"
         )
         filters.append(f"[canvas][win_rounded]overlay={WIN_X}:{WIN_Y}:shortest=1[stage_vid]")
         cur_stage = "stage_vid"
 
-        # 5. Header: circular avatar, channel handle, verified badge, 2-line hook
+        # 5. Header: circular avatar, channel handle, verified badge / crimson anchor, 2-line hook
         if avatar_idx is not None:
             av_sz = 138
             av_mask = build_circle_mask_expr(av_sz)
+            av_x_bias = "0.5" if template == "red_editorial" else "0.58"
             filters.append(
-                f"[{avatar_idx}:v]crop=min(iw\\,ih):min(iw\\,ih):(iw-min(iw\\,ih))*0.58:0,"
+                f"[{avatar_idx}:v]crop=min(iw\\,ih):min(iw\\,ih):(iw-min(iw\\,ih))*{av_x_bias}:0,"
                 f"scale={av_sz}:{av_sz},format=rgba[av_rgba]"
             )
             filters.append(
@@ -973,7 +986,7 @@ def main() -> None:
 
         if badge_idx is not None:
             bd_sz = 42
-            bd_x = 246 + int(round(max(len(args.handle), 4) * 26.5)) + 14
+            bd_x = 246 + int(round(max(len(handle), 4) * 26.5)) + 14
             filters.append(
                 f"[{badge_idx}:v]scale={bd_sz}:{bd_sz},format=rgba,"
                 f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
@@ -983,11 +996,19 @@ def main() -> None:
             )
             filters.append(f"[{cur_stage}][bd_clean]overlay={bd_x}:242:shortest=1[stage_bd]")
             cur_stage = "stage_bd"
+        elif not args.no_profile and badge_is_anchor:
+            anc_x = 246 + int(round(max(len(handle), 4) * 26.5)) + 16
+            anc_y = 256
+            filters.append(
+                f"[{cur_stage}]drawbox=x={anc_x}:y={anc_y}:w=16:h=16:color=0xE51923:t=fill,"
+                f"drawbox=x={anc_x + 4}:y={anc_y + 4}:w=8:h=8:color=0x0B0B0D:t=fill[stage_anchor]"
+            )
+            cur_stage = "stage_anchor"
 
         for i, line_file in enumerate(hook_line_files):
             line_font = font_esc
             line_color = "white"
-            if args.hook_style == "punch" and len(hook_line_files) >= 2:
+            if hook_style == "punch" and len(hook_line_files) >= 2:
                 if i == 0:
                     line_color = "0xD4D4D8"
                 else:
@@ -999,6 +1020,25 @@ def main() -> None:
                 f"expansion=none:fontsize={hook_size}:fontcolor={line_color}:x=88:y={hook_y + i * line_pitch}[{line_lbl}]"
             )
             cur_stage = line_lbl
+
+        if template == "red_editorial":
+            bar_top = hook_y + 4
+            bar_bot = hook_y + (len(hook_lines) - 1) * line_pitch + hook_size - 2
+            bar_h = max(32, bar_bot - bar_top)
+            filters.append(
+                f"[{cur_stage}]"
+                f"drawbox=x=64:y={bar_top}:w=6:h={bar_h}:color=0xE51923:t=fill,"
+                f"drawbox=x=32:y=567:w=36:h=5:color=0xE51923:t=fill,"
+                f"drawbox=x=32:y=567:w=5:h=36:color=0xE51923:t=fill,"
+                f"drawbox=x=1012:y=567:w=36:h=5:color=0xE51923:t=fill,"
+                f"drawbox=x=1043:y=567:w=5:h=36:color=0xE51923:t=fill,"
+                f"drawbox=x=32:y=1598:w=36:h=5:color=0xE51923:t=fill,"
+                f"drawbox=x=32:y=1567:w=5:h=36:color=0xE51923:t=fill,"
+                f"drawbox=x=1012:y=1598:w=36:h=5:color=0xE51923:t=fill,"
+                f"drawbox=x=1043:y=1567:w=5:h=36:color=0xE51923:t=fill,"
+                f"drawbox=x=492:y=1628:w=96:h=4:color=0x990F17:t=fill[stage_red_frame]"
+            )
+            cur_stage = "stage_red_frame"
 
         # 6. Minimal modern graphic cards
         if graphics:
