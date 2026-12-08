@@ -1,6 +1,6 @@
 # youtube-podcast-clipper
 
-Antigravity skill for turning raw long-form podcasts into high-retention `1080×1920` YouTube Shorts styled with **Dark-Cinema Editorial** motion graphics, **Auto-Inbox mode** (`clip inbox`), strict **Campaign Compliance** checks, and **`Topic + Speaker Face`** thumbnails.
+skill for turning raw long-form podcasts into high-retention `1080×1920` YouTube Shorts styled with **Dark-Cinema Editorial** motion graphics, **Auto-Inbox mode** (`clip inbox`), strict **Campaign Compliance** checks, and **`Topic + Speaker Face`** thumbnails.
 
 ## Pipeline Highlights
 
