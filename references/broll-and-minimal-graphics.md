@@ -59,12 +59,25 @@ Used only when the user explicitly requests heavy Premiere/After Effects plates:
 
 ---
 
-## 3. Optional / Opt-In B-Roll Integration (`broll` Mode Only)
+## 3. Advanced B-Roll, Visual Variety & Music Direction
 
-> **Default Is `broll=off`:** Stay cleanly on the speaker unless the user explicitly asks for B-roll cutaways (`broll=minimal` or `broll=auto`).
+> **Stage 0C Ask Rule:** Always ask the user before rendering/publishing whether they want **Movie B-roll, Anime B-roll, Vector Animation / motion graphics, Real-world B-roll**, or clean speaker-only (honoring any campaign brief restrictions).
 
 > [!CAUTION]
 > **Campaign Compliance Override:** Always check the Stage 0 Campaign Compliance Checklist first. If the campaign brief says **"Use real campaign footage"** or rejects **"AI-generated footage"** (common on ClipUp / Whop / Content Rewards briefs), **NEVER** use `image-generator` B-roll or AI video clips.
+
+### Visual Variety — Don't Rely on One Style
+When visual variety / B-roll is enabled, combine purposeful visual approaches based on what the speaker is saying—never repeating one single visual style across the whole clip:
+- **Movie B-Roll (`SOURCES\Broll\movie broll\`):** Cinematic movie-like footage, dramatic scenes, realistic environments, and emotional storytelling.
+- **Anime B-Roll (`SOURCES\Broll\anime broll\`):** Anime-inspired scenes when they help explain emotions, inner conflict, isolation, or abstract storytelling.
+- **Vector Animation (`SOURCES\Broll\vector brolls\` or custom animated graphics):** Clean vector illustrations, animated icons, diagrams, symbols, and motion graphics for explaining frameworks, data gaps, or technical concepts.
+- **Real-World B-Roll (`SOURCES\Broll\movie broll\` / stock):** Relevant footage of people, cities, offices, technology, and everyday environments.
+
+**Strict Connection Rule:** Never mix visuals randomly. Every cutaway (`1.8–3.0s`) must connect directly to the speaker's exact words and strengthen the message inside the same `980×1000` rounded video window.
+
+### Background Music Variety & Silent-Intro Fix
+- **Fix Silent / Delayed Introductions:** Always check the opening `0:00–1.5s` audio (`silencedetect`). Never leave the intro unintentionally silent or wait until mid-video for music to enter—ensure mood-matched background music is audible right from `0:00`.
+- **Vary Music Tracks Across Clips:** Do NOT repeat identical music on every Short. Match each clip's emotional tone (suspenseful, emotional, inspirational, energetic, documentary) from `E:\Creatives\VIDEO - HUSTLE\WHOP CLIP\VIDEOS TO BE CLIPED\SOURCES\music\podcast music\` (or job `music\`), ducked cleanly (`-24 LUFS`) under speech while preserving intentional dramatic pauses.
 
 When B-roll IS explicitly requested (never on speaker-first `text_stack` clips unless opted in):
 - **Never-Dead B-Roll:** Never hold a motionless still image or a long static B-roll shot on screen without movement or visual purpose.

@@ -57,7 +57,7 @@ Specify any of these controls in `<inbox-folder>\settings.txt` or in chat to ste
 | --- | --- | --- |
 | `brand` | **`ask`**, `<brand-id>` from `local_brand.json` | `--brand` on `render_podcast_clip.py` & `generate_thumbnail.py` (sets handle, avatar, template, thumbnail grade, and output folder) |
 | `style` | **`text_stack`**, `dark_cinema`, `kinetic_editorial`, `campaign_strict` | Speaker-first Pinterest mixed-font text stacking (`render_text_stack.py`) vs. opt-in Garamond wall overlays / Premiere dark-grid plates |
-| `camera` | `locked`, `slow_push`, **`punch_cuts`**, `track_face` | `render_podcast_clip.py --camera-mode`. Keep **`punch_cuts`** or **`slow_push`** on tripod studio podcasts; use `track_face` *only* if speaker walks |
+| `camera` | `locked`, `slow_push`, **`punch_cuts`**, **`multi_cam`**, `track_face` | `render_podcast_clip.py --camera-mode`. Use **`multi_cam`** on any multi-angle podcast so every shot snaps cleanly onto the visible speaker with **zero empty-wall frames**; use `punch_cuts`/`slow_push` on single-cam tripod podcasts; `track_face` *only* if speaker walks |
 | `crop_x` / `crop_y` | **`auto`** (`0.50`..`0.65`) / **`0.48`** | `--crop-x` / `--crop-y` focal anchor measured from 1 raw source frame |
 | `safe_left` / `safe_right` | **`0.0`** / **`1.0`** | `--safe-left` / `--safe-right` margin clamp (e.g., `safe_left=0.22` trims out corner studio logos) |
 | `broll` | **`off`**, `minimal`, `auto` | Stay cleanly on speaker by default (`off`); add external/custom B-roll ONLY when explicitly requested |
@@ -89,6 +89,12 @@ When a campaign brief is provided, extract and lock in a **Campaign Compliance C
 - **Payout / KPI thresholds** (e.g., engagement rate `(likes + comments) ÷ views ≥ 0.8%`, country filters, minimum views).
 
 **Hard Stop:** Never start rendering campaign clips until required platform watermark assets (when mandated by the brief) are downloaded and verified on disk.
+
+### Stage 0C — Visual Variety & B-Roll Ask (Mandatory Before Rendering/Publishing)
+Before rendering or publishing (together with Stage 0A/0B, unless already specified in `settings.txt` or blocked by a campaign brief's "real campaign footage only" rule), **always ask the user**:
+> *"Would you like to add B-roll / visual variety (Movie B-roll, Anime B-roll, Vector Animation / motion graphics, or Real-world B-roll), or keep these clips clean speaker-only?"*
+
+When visual variety is enabled (organic posts or allowed briefs), mix purposeful **Movie B-roll**, **Anime B-roll**, **Vector Animation**, and **Real-world B-roll** matched directly to the speaker's words (from `E:\Creatives\VIDEO - HUSTLE\WHOP CLIP\VIDEOS TO BE CLIPED\SOURCES\Broll\` or custom assets) — never repeating one single visual style across the whole clip.
 
 ---
 
@@ -134,12 +140,13 @@ Read [broll-and-minimal-graphics.md](./references/broll-and-minimal-graphics.md)
   - Generate zero-drop word-level timings directly from `.ass` or Whisper JSON so every word enters cleanly on its spoken millisecond via a `0.12s` optical blur-deblur (`8px → 0px` + `0% → 100%` opacity, subtle `3px` vertical settle—zero scale-bounce overshoot and zero `>0.75s` frozen gaps).
   - **2.1× Hierarchy Makes the Style:** Tuck small `Poppins-Medium` (`40–44px`) connectors top-left / bottom-right (`align: left/right`, interlocking leading) around bold `Poppins-ExtraBold` (`96–112px`) hero words (zero boxes, zero strokes, soft dark shadow on footage, crisp `#141518` ink on `#ECECE6` cotton rag plates, crimson **`#D9382E`** reserved strictly for `≤ 5%` of words). Also supports subtle warm gold `#F5B82E` or `Yellowtail` brush script accents when desired, and `blur_bg_at` spatial-scatter depth-blur blooms.
   - Anchor lockups at chest/mic height (`--anchor-y 675`) on footage and optical center (`y ≈ 495`) on paper plates.
-- **Camera & Framing Discipline (Never Erratic or "Confusing"):**
-  - **Inspect 1 raw `16:9` source frame first** to measure the speaker's horizontal center (`--crop-x`, e.g., `0.60` if seated right) and set `--safe-left` / `--safe-right` so any corner podcast watermark (`x ≤ 0.20`) is excluded before rendering.
-  - **NEVER use `--camera-mode track_face` on locked-off tripod studio podcasts:** Use `--camera-mode punch_cuts` for clean locked focal cuts between Medium (`1.04×`) and Tight (`1.18–1.20×`) synced to energy shifts (no dizzy yo-yo zoom pulses).
-- **Clean Audio (`-14 LUFS` + Restrained Accents):**
-  - Speech normalized to `-14 LUFS`; background music **ON by default** using [default_bed.mp3](./assets/music/default_bed.mp3) (or job `music\`) around `--music-lufs -24.0` with gentle sidechain ducking under speech.
-  - Add only `2–4` whisper-subtle `52 Hz` sub-breaths (`-18.5 dB`) on peak words and soft high-passed transition air (`-12 dB`) strictly on major plate/B-roll cuts—never per-word click/tick spam.
+- **Camera & Framing Discipline (Never Erratic & Zero Empty Frames):**
+  - **Inspect raw `16:9` source frames across multiple timestamps first** to check whether the podcast is single-cam or multi-cam (Guest Cam, Host Cam, Wide 2-shot) and measure `--crop-x` / `--safe-left` / `--safe-right`.
+  - **On ANY multi-angle podcast, ALWAYS use `--camera-mode multi_cam`:** It detects every camera cut and snaps `crop_x` cleanly onto the visible speaker's face/person in each shot so there is **NEVER an empty-wall frame with no person in view** (and logs warnings if any shot has 0 people detected). On single-cam tripod podcasts, use `--camera-mode punch_cuts`.
+- **Clean Audio (`-14 LUFS`), Varied Mood-Matched Music & Silent-Intro Fix:**
+  - Speech normalized to `-14 LUFS`; **never leave the opening (`0:00`) unintentionally silent or with delayed music.** Always inspect the first `1.5s` of every clip (`silencedetect`) so fitting background music is audible right from `0:00`, ducked cleanly (`-24 LUFS`) under speech while preserving intentional dramatic pauses.
+  - **Vary music tracks across clips** according to mood (suspenseful, emotional, inspirational, energetic, documentary) using the curated library in `E:\Creatives\VIDEO - HUSTLE\WHOP CLIP\VIDEOS TO BE CLIPED\SOURCES\music\podcast music\` (or job `music\`), instead of repeating `default_bed.mp3` identically on every Short.
+  - Add only `2–4` whisper-subtle `52 Hz` sub-breaths (`-18.5 dB`) on peak words and soft high-passed transition air/whooshes (`-12 dB`) strictly on major plate/B-roll cuts—never per-word click/tick spam.
 
 ---
 

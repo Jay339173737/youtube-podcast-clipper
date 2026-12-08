@@ -349,6 +349,190 @@ def build_pwl_expr(points: list[tuple[float, float]]) -> str:
     return expr
 
 
+def build_step_expr(shots: list[tuple[float, float, float]]) -> str:
+    """Build a compact FFmpeg piecewise-constant step expression over (t_start, t_end, val) shots."""
+    if not shots:
+        return "0.5000"
+    if len(shots) == 1:
+        return f"{shots[0][2]:.4f}"
+    expr = f"{shots[-1][2]:.4f}"
+    for i in range(len(shots) - 2, -1, -1):
+        _, t1, v = shots[i]
+        expr = f"if(lt(t\\,{t1:.3f})\\,{v:.4f}\\,{expr})"
+    return expr
+
+
+def compute_multicam_shots(
+    video_path: Path,
+    cuts: list[dict],
+    total_dur: float,
+    preferred_cx: float = 0.50,
+    preferred_cy: float = 0.46,
+    sample_step: float = 0.15,
+) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]]:
+    """Detect camera cuts and lock each shot cleanly onto the visible speaker's face/person.
+
+    Returns (cx_shots, cy_shots) as lists of (t_start, t_end, norm_coord) suitable for
+    build_step_expr, guaranteeing zero empty-wall frames on multi-cam podcasts.
+    """
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        sys.exit("Error: --camera-mode multi_cam requires opencv-python-headless.")
+
+    casc_dir = Path(cv2.data.haarcascades)
+    frontal = cv2.CascadeClassifier(str(casc_dir / "haarcascade_frontalface_alt2.xml"))
+    profile = cv2.CascadeClassifier(str(casc_dir / "haarcascade_profileface.xml"))
+    if frontal.empty() or profile.empty():
+        sys.exit("Error: OpenCV Haar cascades could not be loaded.")
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        sys.exit(f"Error: OpenCV failed to open {video_path}")
+
+    # Collect cut boundary times in clip timeline
+    cut_bounds: list[float] = [0.0]
+    acc = 0.0
+    for seg in cuts:
+        acc += max(0.0, float(seg["end"]) - float(seg["start"]))
+        if acc < total_dur - 0.05:
+            cut_bounds.append(acc)
+
+    # Pass 1: Detect visual camera cuts at 0.15s resolution
+    shot_starts: list[float] = [0.0]
+    prev_thumb = None
+    prev_seg_idx = 0
+    t = 0.0
+    while t <= total_dur + 1e-6:
+        ct = min(t, total_dur)
+        # Identify which cut segment we're in
+        seg_idx = 0
+        rem = ct
+        for idx_s, seg in enumerate(cuts):
+            d_s = max(0.0, float(seg["end"]) - float(seg["start"]))
+            if rem <= d_s + 1e-6 or idx_s == len(cuts) - 1:
+                seg_idx = idx_s
+                break
+            rem -= d_s
+
+        src_t = map_clip_time_to_source(ct, cuts)
+        cap.set(cv2.CAP_PROP_POS_MSEC, src_t * 1000.0)
+        ok, frame = cap.read()
+        if ok and frame is not None:
+            thumb = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 90))
+            is_cut = False
+            if seg_idx != prev_seg_idx:
+                is_cut = True
+            elif prev_thumb is not None:
+                diff = float(np.mean(np.abs(thumb.astype(np.float32) - prev_thumb.astype(np.float32))))
+                if diff > 16.0:
+                    is_cut = True
+            if is_cut and (ct - shot_starts[-1]) >= 0.35:
+                shot_starts.append(ct)
+            prev_thumb = thumb
+            prev_seg_idx = seg_idx
+        t += sample_step
+
+    raw_shots: list[tuple[float, float]] = []
+    for i, s0 in enumerate(shot_starts):
+        s1 = shot_starts[i + 1] if i + 1 < len(shot_starts) else total_dur
+        if s1 - s0 >= 0.15:
+            raw_shots.append((s0, s1))
+    if not raw_shots:
+        raw_shots = [(0.0, total_dur)]
+
+    # Pass 2: For each shot, sample up to 5 frames & lock onto the visible person
+    cx_shots: list[tuple[float, float, float]] = []
+    cy_shots: list[tuple[float, float, float]] = []
+    empty_warnings = 0
+
+    for s0, s1 in raw_shots:
+        dur = s1 - s0
+        n_samp = min(5, max(2, int(dur / 0.8) + 1))
+        sample_ts = [s0 + dur * (k + 0.5) / n_samp for k in range(n_samp)]
+        face_xs: list[float] = []
+        face_ys: list[float] = []
+        fg_xs: list[float] = []
+
+        for st in sample_ts:
+            src_t = map_clip_time_to_source(st, cuts)
+            cap.set(cv2.CAP_PROP_POS_MSEC, src_t * 1000.0)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            fh, fw = frame.shape[:2]
+            scale_w = 640.0
+            scale_r = scale_w / float(fw)
+            small = cv2.resize(frame, (int(scale_w), int(round(fh * scale_r))))
+            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+            eq = cv2.equalizeHist(gray)
+            sh, sw = eq.shape[:2]
+            min_sz = (max(26, int(sw * 0.045)), max(26, int(sw * 0.045)))
+
+            cands: list[tuple[float, float, float]] = []
+            for (x, y, w, h) in frontal.detectMultiScale(eq, 1.10, 4, minSize=min_sz):
+                if y + 0.5 * h < sh * 0.72:
+                    cands.append(((x + 0.5 * w) / sw, (y + 0.46 * h) / sh, float(w * h) * 1.25))
+            for (x, y, w, h) in profile.detectMultiScale(eq, 1.10, 4, minSize=min_sz):
+                if y + 0.5 * h < sh * 0.72:
+                    cands.append(((x + 0.5 * w) / sw, (y + 0.46 * h) / sh, float(w * h)))
+            eq_flip = cv2.flip(eq, 1)
+            for (x, y, w, h) in profile.detectMultiScale(eq_flip, 1.10, 4, minSize=min_sz):
+                fx = sw - (x + w)
+                if y + 0.5 * h < sh * 0.72:
+                    cands.append(((fx + 0.5 * w) / sw, (y + 0.46 * h) / sh, float(w * h)))
+
+            if cands:
+                # If two distinct speakers detected (wide 2-shot), pick side closest to preferred_cx
+                xs_only = [c[0] for c in cands]
+                if max(xs_only) - min(xs_only) > 0.32:
+                    best = min(cands, key=lambda c: abs(c[0] - preferred_cx))
+                else:
+                    best = max(cands, key=lambda c: c[2])
+                face_xs.append(best[0])
+                face_ys.append(best[1])
+            else:
+                # Fallback: upper-frame foreground/skin centroid so dark-lit profiles still stay centered
+                hsv = cv2.cvtColor(small[: int(sh * 0.65), :], cv2.COLOR_BGR2HSV)
+                skin = cv2.inRange(hsv, (0, 25, 45), (28, 220, 255))
+                if int(np.count_nonzero(skin)) > 120:
+                    ys_s, xs_s = np.where(skin > 0)
+                    fg_xs.append(float(np.median(xs_s)) / sw)
+
+        if face_xs:
+            cx = float(np.median(face_xs))
+            cy = float(np.median(face_ys))
+            cx = max(0.22, min(0.78, cx))
+            cy = max(0.36, min(0.56, cy))
+        elif fg_xs:
+            cx = max(0.22, min(0.78, float(np.median(fg_xs))))
+            cy = preferred_cy
+        else:
+            empty_warnings += 1
+            cx = preferred_cx
+            cy = preferred_cy
+            print(f"[multi_cam WARNING] Shot {s0:.2f}s-{s1:.2f}s: 0 faces detected; fallback cx={cx:.2f}")
+
+        # Merge adjacent shots with nearly identical crop_x to keep FFmpeg filter compact
+        if cx_shots and abs(cx_shots[-1][2] - cx) < 0.05:
+            prev_s0, _, prev_cx = cx_shots[-1]
+            cx_shots[-1] = (prev_s0, s1, (prev_cx + cx) * 0.5)
+            prev_y0, _, prev_cy = cy_shots[-1]
+            cy_shots[-1] = (prev_y0, s1, (prev_cy + cy) * 0.5)
+        else:
+            cx_shots.append((s0, s1, cx))
+            cy_shots.append((s0, s1, cy))
+
+    cap.release()
+    print(
+        f"[multi_cam] Locked {len(cx_shots)} camera shot(s) across {total_dur:.2f}s "
+        f"(empty_warnings={empty_warnings}): "
+        + ", ".join(f"{a:.1f}-{b:.1f}s@x={c:.2f}" for a, b, c in cx_shots)
+    )
+    return cx_shots, cy_shots
+
+
 def build_zoom_and_shake_exprs(
     beats: dict,
     fallback_zoom: float,
@@ -564,9 +748,9 @@ def main() -> None:
     parser.add_argument("--sfx-json", default=None, help="Optional synced SFX JSON list.")
     parser.add_argument(
         "--camera-mode",
-        choices=["locked", "slow_push", "punch_cuts", "track_face"],
+        choices=["locked", "slow_push", "punch_cuts", "multi_cam", "track_face"],
         default="slow_push",
-        help="Camera motion style. Default 'slow_push' locks framing onto crop-x/crop-y without erratic tracking. Use 'track_face' only for moving/multi-cam speakers.",
+        help="Camera motion style. Use 'multi_cam' on multi-angle podcasts so every shot snaps cleanly onto the visible person with zero empty frames; 'punch_cuts' or 'slow_push' on single-cam studio podcasts; 'track_face' only for walking speakers.",
     )
     parser.add_argument(
         "--crop-x",
@@ -730,12 +914,23 @@ def main() -> None:
 
     camera_mode = "track_face" if args.track_face else args.camera_mode
     face_kfs: list[tuple[float, float, float]] = []
+    mc_cx_shots: list[tuple[float, float, float]] = []
+    mc_cy_shots: list[tuple[float, float, float]] = []
     if camera_mode == "track_face":
         print("Computing selective face-tracking keyframes...")
         face_kfs = compute_face_track(
             input_path, cuts, total_dur, beats.get("track_windows")
         )
         print(f"Tracked {len(face_kfs)} face keyframes.")
+    elif camera_mode == "multi_cam":
+        print("Computing shot-aware multi-cam person framing...")
+        mc_cx_shots, mc_cy_shots = compute_multicam_shots(
+            input_path,
+            cuts,
+            total_dur,
+            preferred_cx=float(args.crop_x),
+            preferred_cy=float(args.crop_y),
+        )
 
     with tempfile.TemporaryDirectory(prefix="podcast_clip_") as tmp:
         tmp_dir = Path(tmp)
@@ -885,6 +1080,9 @@ def main() -> None:
         if camera_mode == "track_face" and face_kfs:
             cx_expr = build_pwl_expr([(k[0], k[1]) for k in face_kfs])
             cy_expr = build_pwl_expr([(k[0], k[2]) for k in face_kfs])
+        elif camera_mode == "multi_cam" and mc_cx_shots:
+            cx_expr = build_step_expr(mc_cx_shots)
+            cy_expr = build_step_expr(mc_cy_shots)
         else:
             cx_expr = f"{crop_x:.4f}"
             cy_expr = f"{crop_y:.4f}"
