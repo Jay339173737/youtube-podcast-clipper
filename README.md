@@ -56,23 +56,3 @@ Every change to this skill uses **Conventional Commits** via `scripts/sync_githu
 | `refactor(<scope>):` | Code cleanup without behavior change | `refactor(render): simplify zoom filter builder` |
 | `perf(<scope>):` | Speed, CPU, or token efficiency boost | `perf(transcribe): speed up chapter slicing` |
 | `chore:` | `.gitignore`, tooling, housekeeping | `chore: ignore temporary qa frames` |
-
-### Usage
-
-```powershell
-.\scripts\sync_github.ps1 "feat(broll): add reusable concept card engine"
-```
-
-Pass `-NoPush` to commit locally without pushing.
-
-## Sync on Another Machine
-
-```powershell
-git clone https://github.com/Jay339173737/youtube-podcast-clipper.git "C:\Users\$env:USERNAME\.gemini\config\skills\youtube-podcast-clipper"
-```
-
-To pull latest updates:
-
-```powershell
-git -C "C:\Users\$env:USERNAME\.gemini\config\skills\youtube-podcast-clipper" pull
-```
