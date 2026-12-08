@@ -442,18 +442,20 @@ def compute_multicam_shots(
     if not raw_shots:
         raw_shots = [(0.0, total_dur)]
 
-    # Pass 2: For each shot, sample up to 5 frames & lock onto the visible person
+    # Pass 2: For each shot, classify Wide 2-Shot vs Close-Up & lock onto the ACTIVE SPEAKER
     cx_shots: list[tuple[float, float, float]] = []
     cy_shots: list[tuple[float, float, float]] = []
     empty_warnings = 0
 
     for s0, s1 in raw_shots:
         dur = s1 - s0
-        n_samp = min(5, max(2, int(dur / 0.8) + 1))
+        n_samp = min(6, max(3, int(dur / 0.6) + 1))
         sample_ts = [s0 + dur * (k + 0.5) / n_samp for k in range(n_samp)]
         face_xs: list[float] = []
         face_ys: list[float] = []
+        face_ws: list[float] = []
         fg_xs: list[float] = []
+        shot_grays: list = []
 
         for st in sample_ts:
             src_t = map_clip_time_to_source(st, cuts)
@@ -466,41 +468,74 @@ def compute_multicam_shots(
             scale_r = scale_w / float(fw)
             small = cv2.resize(frame, (int(scale_w), int(round(fh * scale_r))))
             gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+            shot_grays.append(gray)
             eq = cv2.equalizeHist(gray)
             sh, sw = eq.shape[:2]
             min_sz = (max(26, int(sw * 0.045)), max(26, int(sw * 0.045)))
 
-            cands: list[tuple[float, float, float]] = []
+            cands: list[tuple[float, float, float, float]] = []
             for (x, y, w, h) in frontal.detectMultiScale(eq, 1.10, 4, minSize=min_sz):
                 if y + 0.5 * h < sh * 0.72:
-                    cands.append(((x + 0.5 * w) / sw, (y + 0.46 * h) / sh, float(w * h) * 1.25))
+                    cands.append(((x + 0.5 * w) / sw, (y + 0.46 * h) / sh, float(w * h) * 1.25, w / float(sw)))
             for (x, y, w, h) in profile.detectMultiScale(eq, 1.10, 4, minSize=min_sz):
                 if y + 0.5 * h < sh * 0.72:
-                    cands.append(((x + 0.5 * w) / sw, (y + 0.46 * h) / sh, float(w * h)))
+                    cands.append(((x + 0.5 * w) / sw, (y + 0.46 * h) / sh, float(w * h), w / float(sw)))
             eq_flip = cv2.flip(eq, 1)
             for (x, y, w, h) in profile.detectMultiScale(eq_flip, 1.10, 4, minSize=min_sz):
                 fx = sw - (x + w)
                 if y + 0.5 * h < sh * 0.72:
-                    cands.append(((fx + 0.5 * w) / sw, (y + 0.46 * h) / sh, float(w * h)))
+                    cands.append(((fx + 0.5 * w) / sw, (y + 0.46 * h) / sh, float(w * h), w / float(sw)))
 
             if cands:
-                # If two distinct speakers detected (wide 2-shot), pick side closest to preferred_cx
-                xs_only = [c[0] for c in cands]
-                if max(xs_only) - min(xs_only) > 0.32:
-                    best = min(cands, key=lambda c: abs(c[0] - preferred_cx))
-                else:
-                    best = max(cands, key=lambda c: c[2])
+                for c in cands:
+                    face_ws.append(c[3])
+                best = max(cands, key=lambda c: c[2])
                 face_xs.append(best[0])
                 face_ys.append(best[1])
             else:
-                # Fallback: upper-frame foreground/skin centroid so dark-lit profiles still stay centered
                 hsv = cv2.cvtColor(small[: int(sh * 0.65), :], cv2.COLOR_BGR2HSV)
                 skin = cv2.inRange(hsv, (0, 25, 45), (28, 220, 255))
                 if int(np.count_nonzero(skin)) > 120:
                     ys_s, xs_s = np.where(skin > 0)
                     fg_xs.append(float(np.median(xs_s)) / sw)
 
-        if face_xs:
+        # Determine if this shot is a Wide 2-Shot via dual-sided edge density OR small/spread faces
+        med_fw = float(np.median(face_ws)) if face_ws else 0.0
+        spread_x = (max(face_xs) - min(face_xs)) if len(face_xs) >= 2 else 0.0
+        dual_sided_edges = False
+        if shot_grays:
+            mid_g = shot_grays[len(shot_grays) // 2]
+            sh_e, sw_e = mid_g.shape[:2]
+            ed = cv2.Canny(mid_g[: int(sh_e * 0.70), :], 40, 120)
+            e_left = float(np.mean(ed[:, int(sw_e * 0.05) : int(sw_e * 0.35)]))
+            e_right = float(np.mean(ed[:, int(sw_e * 0.65) : int(sw_e * 0.95)]))
+            if e_left > 4.0 and e_right > 4.0 and (min(e_left, e_right) / max(e_left, e_right)) > 0.35:
+                dual_sided_edges = True
+        is_wide_2shot = dual_sided_edges or (spread_x > 0.30) or (med_fw > 0.0 and med_fw < 0.095)
+
+        if is_wide_2shot and len(shot_grays) >= 2:
+            # Active Speaker Detection via frame-to-frame lip/head/hand motion energy (Left vs Right)
+            sh_g, sw_g = shot_grays[0].shape[:2]
+            y0, y1 = int(sh_g * 0.08), int(sh_g * 0.76)
+            lx0, lx1 = int(sw_g * 0.05), int(sw_g * 0.44)
+            rx0, rx1 = int(sw_g * 0.56), int(sw_g * 0.95)
+            left_motion = 0.0
+            right_motion = 0.0
+            for k in range(1, len(shot_grays)):
+                diff_g = np.abs(shot_grays[k].astype(np.float32) - shot_grays[k - 1].astype(np.float32))
+                diff_g = np.where(diff_g > 8.0, diff_g, 0.0)
+                left_motion += float(np.mean(diff_g[y0:y1, lx0:lx1]))
+                right_motion += float(np.mean(diff_g[y0:y1, rx0:rx1]))
+
+            # Require clear active-speaker dominance to override preferred speaker side
+            if preferred_cx <= 0.50:
+                active_side = "right" if right_motion > left_motion * 2.0 else "left"
+            else:
+                active_side = "left" if left_motion > right_motion * 2.0 else "right"
+
+            cx = 0.24 if active_side == "left" else 0.76
+            cy = preferred_cy
+        elif face_xs:
             cx = float(np.median(face_xs))
             cy = float(np.median(face_ys))
             cx = max(0.22, min(0.78, cx))
