@@ -16,7 +16,7 @@ skill for turning raw long-form podcasts into high-retention `1080×1920` YouTub
 
 ```text
 youtube-podcast-clipper/
-├── SKILL.md                             # Main Antigravity skill workflow & rules
+├── SKILL.md                             # Main skill workflow & rules
 ├── README.md                            # Repository overview & Conventional Commits guide
 ├── .gitignore                           # Excludes __pycache__, local_brand.json, logs & media
 ├── assets/
