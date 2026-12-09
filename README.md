@@ -1,4 +1,4 @@
-# YouTube Podcast Clipper
+ Podcast Clipper
 
 An automated Python and FFmpeg video production pipeline that transforms raw long-form horizontal (`16:9`) podcasts into publication-ready vertical (`1080×1920`) YouTube Shorts with shot-aware active-speaker framing, word-synced kinetic typography, tactile analog textures, B-roll integration, loudness-normalized audio, and matching portrait thumbnails.
 
